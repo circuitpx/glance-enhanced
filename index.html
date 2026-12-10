@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Glance Enhanced — Best Free Face Unlock (Face ID) & App Lock for macOS</title>
+  <meta name="description" content="Unlock your Apple Silicon MacBook in ~0.35s with Glance Enhanced — free open-source Face ID for macOS with dual neural anti-spoofing, Metal GPU rim light, Dynamic Island App Lock, and Walk-Away Auto-Lock. 100% on-device, zero dependencies.">
+  <meta name="keywords" content="face unlock macos, face id for macbook, best face unlock for mac, macos app lock, lock whatsapp mac, apple silicon face unlock, glance enhanced, open source face id mac">
+  <meta name="author" content="Circuit (@circuitpx)">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://circuitpx.github.io/glance-enhanced/">
+  <link rel="icon" type="image/png" href="screenshots/appicon-header.png">
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://circuitpx.github.io/glance-enhanced/">
+  <meta property="og:title" content="Glance Enhanced — Best Free Face Unlock (Face ID) & App Lock for macOS">
+  <meta property="og:description" content="0.35s Apple Silicon Face Unlock with dual Core ML anti-spoofing, Metal GPU dark-room rim light, zero-flash Dynamic Island App Lock, and Walk-Away Auto-Lock.">
+  <meta property="og:image" content="https://circuitpx.github.io/glance-enhanced/screenshots/social-preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+
+  <!-- Twitter / X Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Glance Enhanced — Free Face ID & App Lock for macOS">
+  <meta name="twitter:description" content="0.35s on-device MacBook Face Unlock + Dynamic Island App Lock + Metal GPU Rim Light + Walk-Away Guard. Zero 3rd-party dependencies.">
+  <meta name="twitter:image" content="https://circuitpx.github.io/glance-enhanced/screenshots/social-preview.jpg">
+
+  <!-- Google Rich Snippet: SoftwareApplication Schema -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Glance Enhanced",
+    "alternateName": ["Glance Enhanced Face Unlock for macOS", "MacBook Face ID"],
+    "description": "Free open-source Face Unlock (Face ID) and Dynamic Island App Lock for Apple Silicon macOS with ~0.35s unlock speed, dual Core ML neural anti-spoofing, Metal GPU rim light, Walk-Away Auto-Lock, and native C11 memory security.",
+    "url": "https://circuitpx.github.io/glance-enhanced/",
+    "downloadUrl": "https://circuitpx.github.io/glance-enhanced/updates/Glance-Enhanced-Latest.dmg",
+    "softwareVersion": "1.22.1",
+    "operatingSystem": "macOS 15 Sequoia or later (Apple Silicon)",
+    "applicationCategory": "SecurityApplication",
+    "license": "https://github.com/circuitpx/glance-enhanced/blob/main/LICENSE",
+    "image": "https://circuitpx.github.io/glance-enhanced/screenshots/social-preview.jpg",
+    "screenshot": [
+      "https://circuitpx.github.io/glance-enhanced/screenshots/hero-dynamic-island-applock.jpg",
+      "https://circuitpx.github.io/glance-enhanced/screenshots/security-center-and-menubar.jpg",
+      "https://circuitpx.github.io/glance-enhanced/screenshots/facial-scan-benchmarks.jpg"
+    ],
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "author": {
+      "@type": "Person",
+      "name": "Circuit",
+      "url": "https://github.com/circuitpx"
+    }
+  }
+  </script>
+
+  <!-- Google Rich Snippet: FAQPage Schema -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Can I get Face ID / Face Unlock on a MacBook?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Glance Enhanced uses your MacBook's built-in webcam with on-device Core ML ArcFace recognition and dual neural anti-spoofing to unlock macOS 15+ in about 0.35 seconds directly from the notch."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Glance Enhanced work with glasses, tilted head angles, and in the dark?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. It features adaptive rolling templates for glasses, roll-invariant alignment up to 34 degrees off-angle, and a Metal GPU Rim Light that automatically illuminates your face whenever room brightness drops below 40%."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I lock Mac apps like WhatsApp, Notes, or Terminal with Face ID?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Glance Enhanced includes a zero-flash Dynamic Island App Lock that hides locked apps before their window opens, verifies your live face or Touch ID from the notch, and automatically re-locks background apps when their main window closes."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I bypass the macOS Gatekeeper warning when installing?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Open System Settings > Privacy & Security and click Open Anyway, or run xattr -cr /Applications/glance.app in Terminal once to remove the internet quarantine flag."
+        }
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #080b14;
+      --bg-card: rgba(255, 255, 255, 0.045);
+      --border: rgba(255, 255, 255, 0.11);
+      --text: #f5f7fb;
+      --muted: rgba(245, 247, 251, 0.68);
+      --accent: #3499ff;
+      --accent-bright: #7fc2ff;
+      --green: #30d158;
+      --purple: #bf5af2;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(900px 460px at 50% -80px, rgba(52, 153, 255, 0.22), transparent 70%),
+        radial-gradient(640px 400px at 85% 22%, rgba(191, 90, 242, 0.12), transparent 70%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent-bright); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1020px; margin: 0 auto; padding: 0 22px; }
+
+    /* Nav */
+    nav {
+      position: sticky; top: 0; z-index: 50;
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      background: rgba(8, 11, 20, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 60px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; color: #fff; }
+    .brand img { width: 28px; height: 28px; border-radius: 7px; }
+    .nav-links { display: flex; align-items: center; gap: 20px; font-size: 13.5px; color: var(--muted); }
+    .nav-links a { color: var(--muted); font-weight: 500; }
+    .nav-links a:hover { color: #fff; text-decoration: none; }
+
+    /* Hero */
+    .hero { text-align: center; padding: 72px 0 44px; }
+    .hero-icon { width: 92px; height: 92px; border-radius: 22px; box-shadow: 0 18px 48px rgba(52, 153, 255, 0.28); margin-bottom: 22px; }
+    .pill-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+      background: rgba(48, 209, 88, 0.12); color: var(--green);
+      border: 1px solid rgba(48, 209, 88, 0.32); margin-bottom: 18px;
+    }
+    h1 {
+      font-size: clamp(32px, 5vw, 54px); font-weight: 800; letter-spacing: -0.03em;
+      line-height: 1.08; margin-bottom: 16px;
+    }
+    .hero p.lead {
+      font-size: clamp(16px, 2.1vw, 19px); color: var(--muted);
+      max-width: 720px; margin: 0 auto 28px;
+    }
+    .cta-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 18px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      padding: 13px 24px; border-radius: 999px; font-size: 15px; font-weight: 600;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover { text-decoration: none; transform: translateY(-1px); }
+    .btn-primary { background: var(--accent); color: #fff; box-shadow: 0 10px 30px rgba(52, 153, 255, 0.32); }
+    .btn-secondary { background: var(--bg-card); color: #fff; border: 1px solid var(--border); }
+    .sub-meta { font-size: 13px; color: var(--muted); }
+
+    /* Stats strip */
+    .stats-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px; margin: 42px 0;
+    }
+    .stat-card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 18px; text-align: center;
+    }
+    .stat-card .num { font-size: 28px; font-weight: 800; color: #fff; }
+    .stat-card .num.green { color: var(--green); }
+    .stat-card .num.blue { color: var(--accent-bright); }
+    .stat-card .num.purple { color: var(--purple); }
+    .stat-card .lbl { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+    /* Sections */
+    section { padding: 48px 0; }
+    h2 { font-size: clamp(24px, 3.2vw, 34px); font-weight: 750; letter-spacing: -0.02em; margin-bottom: 12px; }
+    .section-lead { color: var(--muted); font-size: 16px; margin-bottom: 26px; max-width: 740px; }
+
+    .shot-frame {
+      border-radius: 18px; overflow: hidden; border: 1px solid var(--border);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); margin-bottom: 26px; background: #000;
+    }
+    .shot-frame img { width: 100%; height: auto; display: block; }
+
+    /* Feature cards */
+    .cards {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 22px;
+    }
+    .card h3 { font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+    .card p { font-size: 14px; color: var(--muted); }
+
+    /* Code blocks + copy */
+    .code-box {
+      position: relative; background: rgba(0, 0, 0, 0.55);
+      border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px 18px; margin: 12px 0 18px; overflow-x: auto;
+    }
+    .code-box pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px; color: #dbeafe; line-height: 1.55;
+    }
+    .copy-btn {
+      position: absolute; top: 10px; right: 10px;
+      background: rgba(255, 255, 255, 0.10); color: #fff;
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.18); }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 16px; background: var(--bg-card); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--border); }
+    th { font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: rgba(255,255,255,0.03); }
+    tr:last-child td { border-bottom: none; }
+
+    /* FAQ */
+    details {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px 20px; margin-bottom: 12px;
+    }
+    summary { font-weight: 650; font-size: 15.5px; cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+    summary::after { content: "+"; font-size: 20px; color: var(--accent-bright); }
+    details[open] summary::after { content: "−"; }
+    details p { color: var(--muted); font-size: 14.5px; margin-top: 10px; }
+
+    footer {
+      border-top: 1px solid var(--border); padding: 36px 0 54px;
+      color: var(--muted); font-size: 13.5px; text-align: center;
+    }
+    @media (max-width: 680px) {
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="screenshots/appicon-header.png" alt="Glance Enhanced Icon">
+        <span>Glance Enhanced</span>
+      </a>
+      <div class="nav-links">
+        <a href="#install">Install</a>
+        <a href="#benchmarks">Speed</a>
+        <a href="#features">Features</a>
+        <a href="#faq">FAQ</a>
+        <a href="#uninstall">Uninstall</a>
+        <a href="https://github.com/circuitpx/glance-enhanced">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- Hero -->
+    <header class="hero">
+      <img class="hero-icon" src="screenshots/appicon-header.png" alt="Glance Enhanced App Icon">
+      <div><span class="pill-badge">v1.22.1 · Free &amp; Open-Source · Fast Global CDN</span></div>
+      <h1>Face ID &amp; Dynamic Island App Lock<br>for Apple Silicon Macs</h1>
+      <p class="lead">
+        Unlock your MacBook in <strong>~0.35 seconds</strong> using your built-in webcam — engineered with Swift, C11, Metal GPU Compute, Accelerate SIMD, and dual Core ML neural anti-spoofing. 100% on-device.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://circuitpx.github.io/glance-enhanced/updates/Glance-Enhanced-Latest.dmg">Download for Mac (v1.22.1 · Fast CDN)</a>
+        <a class="btn btn-secondary" href="https://github.com/circuitpx/glance-enhanced">View Source on GitHub</a>
+      </div>
+      <p class="sub-meta">Requires macOS 15 Sequoia+ · Apple Silicon (M1–M5) · Includes ~6.4 MB Smart Delta Auto-Updates</p>
+
+      <div class="stats-grid">
+        <div class="stat-card"><div class="num green">~0.35s</div><div class="lbl">Unlock Speed (Liveness ON)</div></div>
+        <div class="stat-card"><div class="num blue">6.4 MB</div><div class="lbl">Smart Delta Updates (~2s)</div></div>
+        <div class="stat-card"><div class="num purple">0</div><div class="lbl">External Dependencies</div></div>
+        <div class="stat-card"><div class="num">100%</div><div class="lbl">On-Device &amp; Encrypted</div></div>
+      </div>
+    </header>
+
+    <!-- Interface Showcase -->
+    <section id="showcase">
+      <h2>Dynamic Island Interface &amp; Security Center</h2>
+      <p class="section-lead">Locked apps like WhatsApp, Terminal, Activity Monitor, and System Settings stay hidden before their first window paints while Glance verifies your live face from the notch.</p>
+      <div class="shot-frame">
+        <img src="screenshots/hero-dynamic-island-applock.jpg" alt="Glance Enhanced Dynamic Island App Lock with Metal GPU Rim Light for macOS" loading="eager">
+      </div>
+      <div class="shot-frame">
+        <img src="screenshots/security-center-and-menubar.jpg" alt="Glance Enhanced macOS Security Center, App Lock list, and Menu Bar Controls" loading="lazy">
+      </div>
+    </section>
+
+    <!-- Easy Installation Guide -->
+    <section id="install">
+      <h2>Easy Step-by-Step Installation</h2>
+      <p class="section-lead">Because Glance Enhanced is a free, open-source app not submitted to Apple's paid notarization service, macOS Gatekeeper shows a one-time warning on first launch. Bypassing it takes 15 seconds:</p>
+
+      <div class="cards">
+        <div class="card">
+          <h3>Method A — No Terminal Needed</h3>
+          <p>
+            1. Download the DMG and drag <strong>glance</strong> into <strong>Applications</strong>.<br>
+            2. Double-click <strong>glance</strong> once and click <strong>Done</strong> on Apple's warning.<br>
+            3. Open <strong>System Settings → Privacy &amp; Security</strong>, scroll down, and click <strong>Open Anyway</strong>.
+          </p>
+        </div>
+        <div class="card">
+          <h3>Method B — 1-Line Terminal Fix</h3>
+          <p>Fastest method (also fixes macOS saying <em>"glance is damaged"</em>). Open Terminal and paste:</p>
+          <div class="code-box">
+            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+            <pre>xattr -cr /Applications/glance.app</pre>
+          </div>
+          <p>This simply removes Apple's "downloaded from the internet" tag so Glance opens cleanly.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Benchmarks -->
+    <section id="benchmarks">
+      <h2>4× – 6× Faster Facial Scan on Apple Silicon</h2>
+      <p class="section-lead">Camera pre-warming, Metal GPU luma kernels, Accelerate (vDSP) 512-D cosine math, and rolling glasses adaptation cut end-to-end unlock times from ~2–3s down to ~0.35s with full anti-spoofing enabled.</p>
+      <div class="shot-frame">
+        <img src="screenshots/facial-scan-benchmarks.jpg" alt="Apple Silicon Face Unlock Speed Benchmarks comparing Original Glance and Glance Enhanced" loading="lazy">
+      </div>
+    </section>
+
+    <!-- Core Features -->
+    <section id="features">
+      <h2>Built for Real-World Security &amp; Speed</h2>
+      <p class="section-lead">Every feature is engineered specifically for macOS Apple Silicon without bloating RAM or relying on third-party frameworks.</p>
+      <div class="cards">
+        <div class="card">
+          <h3>Dual Neural Anti-Spoof + Attention</h3>
+          <p>Combines two Core ML anti-spoof models (<code>AntiSpoofV1SE</code> + <code>AntiSpoofV2</code>), closed-eye blocking, and a roll-invariant 34° looking-at-screen attention gate.</p>
+        </div>
+        <div class="card">
+          <h3>Zero-Flash Dynamic Island App Lock</h3>
+          <p>Blocks locked apps before first paint, handles post-cancel sweeps &amp; multi-app switches, and uses native C11 <code>AXObserver</code> to re-lock WhatsApp/Messages ~120ms after closing their window.</p>
+        </div>
+        <div class="card">
+          <h3>Metal GPU Dark-Room Rim Light</h3>
+          <p>A 64×36 Metal compute shader on Unified Memory detects dim rooms (&le;40% luma or dark backgrounds) in &lt;0.3ms and lights the display edges automatically.</p>
+        </div>
+        <div class="card">
+          <h3>Walk-Away Occlusion Guard</h3>
+          <p>Checks presence every 30s with bidirectional App Lock camera sync, instant lock if someone covers the webcam, and a 2-strike rule for off-camera typing.</p>
+        </div>
+        <div class="card">
+          <h3>C11 Memory &amp; Keychain Policy Vault</h3>
+          <p>Pins decrypted password bytes in RAM with <code>mlock</code>, wipes them via C11 <code>memset_s</code>, hides Settings from Force Quit while locked, and seals <code>policy.enc</code> with a Keychain SHA-256 hash.</p>
+        </div>
+        <div class="card">
+          <h3>6.4 MB Smart Delta Auto-Updates</h3>
+          <p>Zero-token, zero-rate-limit official GitHub Releases channel verifying SHA-256 + Apple Developer signature, cloning local AI models via APFS in 0ms.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comparison Table -->
+    <section id="compare">
+      <h2>Original Glance vs. Glance Enhanced</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Capability</th><th>Original Glance</th><th>Glance Enhanced v1.22.1</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Unlock Speed (Liveness ON)</strong></td><td>~1.8s – 3.2s</td><td><strong>~0.32s – 0.55s</strong> (pre-warm + vDSP + adaptive)</td></tr>
+            <tr><td><strong>Glasses &amp; Tilted Angles</strong></td><td>Straight-on only, retries</td><td><strong>Roll-invariant 34° cone + rolling templates</strong></td></tr>
+            <tr><td><strong>Anti-Spoof &amp; Closed Eyes</strong></td><td>Geometry &amp; glare</td><td><strong>Dual Core ML neural anti-spoof + eye &amp; gaze gates</strong></td></tr>
+            <tr><td><strong>App Lock</strong></td><td>Not included</td><td><strong>Zero-flash Dynamic Island App Lock + C AXObserver</strong></td></tr>
+            <tr><td><strong>Walk-Away Auto-Lock</strong></td><td>Not included</td><td><strong>Covered-lens instant lock + 2-strike rule</strong></td></tr>
+            <tr><td><strong>Third-Party Dependencies</strong></td><td>Sparkle framework</td><td><strong>Zero (100% native Swift, C11, Metal, Core ML)</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq">
+      <h2>Frequently Asked Questions</h2>
+      <details open>
+        <summary>Can I get Face ID / Face Unlock on a MacBook?</summary>
+        <p>Yes. Glance Enhanced uses your built-in MacBook webcam with on-device Core ML ArcFace 512-D embeddings and dual neural anti-spoofing to unlock macOS 15+ in ~0.35 seconds right from the notch.</p>
+      </details>
+      <details>
+        <summary>Does it work with glasses, tilted head angles, and in dark rooms?</summary>
+        <p>Yes. Adaptive rolling templates handle glasses automatically, roll-invariant alignment unlocks smoothly up to 34° off-angle, and the Metal GPU Rim Light brightens your face whenever ambient light drops below 40%.</p>
+      </details>
+      <details>
+        <summary>Can I lock apps like WhatsApp, Notes, or Terminal with Face ID?</summary>
+        <p>Yes. Enable App Lock in Settings → Security to gate any Mac app behind the Dynamic Island using Face + Touch ID or Touch ID only.</p>
+      </details>
+      <details>
+        <summary>Is Glance Enhanced free, private, and safe?</summary>
+        <p>100% free, MIT-licensed, open-source, and zero third-party dependencies. All camera frames stay in memory, and all logs/settings are encrypted on-device with AES-256-GCM.</p>
+      </details>
+    </section>
+
+    <!-- Full Uninstall -->
+    <section id="uninstall">
+      <h2>How to Fully Uninstall</h2>
+      <p class="section-lead">Use <strong>Settings → About → Clear all data</strong> (protected by Touch ID / Mac password) and drag glance to Trash — or paste this complete cleanup command into Terminal:</p>
+      <div class="code-box">
+        <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+        <pre>launchctl bootout "gui/$(id -u)/com.jonathan.glance.watchdog" 2&gt;/dev/null || true
+rm -f ~/Library/LaunchAgents/com.jonathan.glance.watchdog.plist
+killall glance 2&gt;/dev/null || true
+rm -rf /Applications/glance.app
+rm -rf ~/Library/Application\ Support/glance
+defaults delete com.jonathan.glance 2&gt;/dev/null || true</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p>
+        <strong>Glance Enhanced</strong> by <a href="https://github.com/circuitpx">Circuit (@circuitpx)</a> ·
+        Built upon the original open-source <a href="https://github.com/jonnyoo/glance">Glance</a> created by <strong>Jonathan Zhou (@jonnyoo)</strong>.
+      </p>
+      <p style="margin-top:8px;">
+        <a href="https://github.com/circuitpx/glance-enhanced">GitHub Repository</a> ·
+        <a href="https://github.com/circuitpx/glance-enhanced/releases">All Releases</a> ·
+        <a href="https://github.com/circuitpx/glance-enhanced/blob/main/LICENSE">MIT License</a>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    function copyCode(btn) {
+      const text = btn.parentElement.querySelector('pre').innerText;
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 1800);
+      });
+    }
+  </script>
+</body>
+</html>

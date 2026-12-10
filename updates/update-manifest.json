@@ -1,0 +1,20 @@
+{
+  "tagName": "v1.22.1",
+  "version": "1.22.1",
+  "title": "Glance Enhanced v1.22.1",
+  "notes": "What's New in Glance Enhanced v1.22.1 (Build 30):\n- Fixed restricted entitlement (keychain-access-groups) launch crash on fresh Macs \u2014 signed natively by Xcode with official Apple Team ID P9M4ZUY79Q.\n- Added one-click Refresh button in Settings -> About -> Updates.\n- Switched primary downloads & 6.4 MB Smart Delta updates to fast circuitpx.github.io edge CDN (with GitHub Releases automatic fallback).\n- Keeps default system-level uninstall protection prompt, Auto-relaunch default ON, and Glance Enhanced display name.",
+  "htmlURL": "https://circuitpx.github.io/glance-enhanced/",
+  "dmg": {
+    "name": "Glance-Enhanced-Latest.dmg",
+    "downloadURL": "https://circuitpx.github.io/glance-enhanced/updates/Glance-Enhanced-Latest.dmg",
+    "sizeBytes": 93550790,
+    "sha256": "719f4552c168b991b39766ced58d4f4961ec93eda7a28c658162446b3f5df3e3"
+  },
+  "delta": {
+    "name": "Glance-Latest-Delta.tar.gz",
+    "downloadURL": "https://circuitpx.github.io/glance-enhanced/updates/Glance-Latest-Delta.tar.gz",
+    "sizeBytes": 6752833,
+    "sha256": "b9716dbfa4bbfdbb2ca09b0329fd9a569042553da7a45edf397628baa522c4bd"
+  },
+  "backupManifestURL": null
+}
