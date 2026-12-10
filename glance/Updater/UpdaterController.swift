@@ -16,17 +16,22 @@ import Foundation
 import Observation
 import os
 
+struct ReleaseAssetInfo: Equatable, Sendable {
+    let name: String
+    let apiURL: URL
+    let browserURL: URL
+    let sizeBytes: Int64
+    let expectedSHA256: String?
+}
+
 struct GitHubReleaseInfo: Equatable, Sendable {
     let tagName: String
     let version: String
     let title: String
     let notes: String
     let htmlURL: URL
-    let dmgAssetName: String
-    let dmgAPIURL: URL
-    let dmgBrowserURL: URL
-    let dmgSizeBytes: Int64
-    let expectedSHA256: String?
+    let dmgAsset: ReleaseAssetInfo
+    let deltaAsset: ReleaseAssetInfo?
 }
 
 enum UpdatePhase: Equatable {
@@ -208,80 +213,45 @@ final class UpdaterController {
 
     // MARK: - Download, Verify & Atomic Install
 
-    private func downloadVerifyAndInstall(_ release: GitHubReleaseInfo) async {
-        phase = .downloading(release, downloadedBytes: 0, totalBytes: release.dmgSizeBytes)
-        var downloadedDMG: URL?
-        var mountedVolume: URL?
+    /// True if this Mac's installed app bundle has the large static Core ML models needed to apply a ~3 MB delta.
+    static func canApplyDeltaLocally() -> Bool {
+        let resDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+        let required = ["ArcFace.mlmodelc", "AntiSpoofV1SE.mlmodelc", "AntiSpoofV2.mlmodelc"]
+        return required.allSatisfy { FileManager.default.fileExists(atPath: resDir.appendingPathComponent($0).path) }
+    }
 
-        defer {
-            if let mountedVolume {
-                Self.detachDMG(at: mountedVolume)
-            }
-            if let downloadedDMG {
-                try? FileManager.default.removeItem(at: downloadedDMG)
-            }
-        }
+    private func downloadVerifyAndInstall(_ release: GitHubReleaseInfo) async {
+        let token = Self.readGitHubToken()
+        let currentAppURL = Bundle.main.bundleURL
+        var stagedAppURL: URL?
 
         do {
-            let token = Self.readGitHubToken()
-            let dmgURL = try await Self.downloadDMG(for: release, token: token) { [weak self] written, total in
-                Task { @MainActor [weak self] in
-                    guard let self, case .downloading = self.phase else { return }
-                    self.phase = .downloading(release, downloadedBytes: written, totalBytes: total)
-                }
-            }
-            downloadedDMG = dmgURL
-            guard !Task.isCancelled else { return }
-
-            // 1. Verify SHA-256 digest when provided in the GitHub release notes.
-            if let expectedHash = release.expectedSHA256 {
-                phase = .verifying("Verifying SHA-256 checksum…")
-                let actualHash = try await Task.detached(priority: .userInitiated) {
-                    try Self.sha256Hex(of: dmgURL)
-                }.value
-                guard actualHash.caseInsensitiveCompare(expectedHash) == .orderedSame else {
-                    throw UpdaterError.checksumMismatch
+            // Fast path: try the ~3-4 MB Smart Delta update first if available and local static models exist.
+            // If delta verification fails for any reason (e.g., an AI model changed), automatically fall back to full DMG.
+            if let deltaAsset = release.deltaAsset, Self.canApplyDeltaLocally() {
+                do {
+                    stagedAppURL = try await stageFromDeltaAsset(deltaAsset, release: release, token: token, installedAppURL: currentAppURL)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    Self.log.warning("Delta update fell back to full DMG: \(error.localizedDescription, privacy: .public)")
+                    stagedAppURL = nil
                 }
             }
 
-            // 2. Mount DMG silently and locate the app bundle.
-            phase = .verifying("Mounting disk image…")
-            let mountPoint = try await Task.detached(priority: .userInitiated) {
-                try Self.attachDMG(at: dmgURL)
-            }.value
-            mountedVolume = mountPoint
+            // Full DMG path (fresh install or automatic fallback if delta didn't verify).
+            if stagedAppURL == nil {
+                stagedAppURL = try await stageFromFullDMG(release.dmgAsset, release: release, token: token)
+            }
 
-            let mountedApp = try Self.findAppBundle(in: mountPoint)
+            guard !Task.isCancelled, let stagingURL = stagedAppURL else { return }
 
-            // 3. Verify Apple code signature, Team ID, and Bundle Identifier.
-            phase = .verifying("Verifying Apple code signature…")
-            try await Task.detached(priority: .userInitiated) {
-                try Self.verifyAppCodeSignature(at: mountedApp)
-            }.value
-
-            // 4. Stage verified copy in temp directory (always writable even when `/Applications/glance.app`
-            //    is protected with `root:wheel` + `uchg` immutable flags).
+            // Check whether the installed app has `sudo` uninstall protection (`root:wheel` / `uchg`)
+            // or sits in a non-writable directory.
             phase = .installing
-            let currentAppURL = Bundle.main.bundleURL
-            let stagingURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("GlanceUpdateStaging-\(UUID().uuidString).app")
-            try? FileManager.default.removeItem(at: stagingURL)
-            try await Task.detached(priority: .userInitiated) {
-                try Self.copyAppBundle(from: mountedApp, to: stagingURL)
-            }.value
-
-            // Unmount & clean temp DMG before swap.
-            Self.detachDMG(at: mountPoint)
-            mountedVolume = nil
-            try? FileManager.default.removeItem(at: dmgURL)
-            downloadedDMG = nil
-
-            // 5. Check whether the installed app has `sudo` uninstall protection (`root:wheel` / `uchg`)
-            //    or sits in a non-writable directory.
             let protection = Self.inspectInstallProtection(for: currentAppURL)
             if protection.requiresElevation {
-                // Perform elevated unlock -> atomic swap -> re-apply root:wheel/uchg lock synchronously BEFORE
-                // terminating so Admin Cancel keeps Glance running cleanly, and relaunch happens as the normal user.
                 do {
                     try await Task.detached(priority: .userInitiated) {
                         try Self.performElevatedSwap(
@@ -304,16 +274,123 @@ final class UpdaterController {
                 Self.spawnUserRelaunch(targetApp: currentAppURL)
                 NSApp.terminate(nil)
             } else {
-                // Unprotected user-owned app: authorize clean exit and swap + relaunch with zero admin prompt.
                 SettingsAuthLock.shared.authorizeQuit()
                 Self.spawnAtomicSwapAndRelaunch(stagingApp: stagingURL, targetApp: currentAppURL)
                 NSApp.terminate(nil)
             }
         } catch {
+            if let stagedAppURL {
+                try? FileManager.default.removeItem(at: stagedAppURL)
+            }
             guard !Task.isCancelled else { return }
             phase = .error(error.localizedDescription)
             Self.log.error("Update install failed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Downloads the tiny (~3-4 MB) delta archive, verifies its SHA-256, clones unchanged local Core ML models
+    /// & animations from the installed app, and runs full Apple `codesign --verify --deep --strict` + Team ID check.
+    private func stageFromDeltaAsset(
+        _ delta: ReleaseAssetInfo,
+        release: GitHubReleaseInfo,
+        token: String?,
+        installedAppURL: URL
+    ) async throws -> URL {
+        phase = .downloading(release, downloadedBytes: 0, totalBytes: delta.sizeBytes)
+        let archiveURL = try await Self.downloadAsset(delta, token: token, fileExtension: "tar.gz") { [weak self] written, total in
+            Task { @MainActor [weak self] in
+                guard let self, case .downloading = self.phase else { return }
+                self.phase = .downloading(release, downloadedBytes: written, totalBytes: total)
+            }
+        }
+        defer { try? FileManager.default.removeItem(at: archiveURL) }
+        try Task.checkCancellation()
+
+        if let expectedHash = delta.expectedSHA256 {
+            phase = .verifying("Verifying delta SHA-256 checksum…")
+            let actualHash = try await Task.detached(priority: .userInitiated) {
+                try Self.sha256Hex(of: archiveURL)
+            }.value
+            guard actualHash.caseInsensitiveCompare(expectedHash) == .orderedSame else {
+                throw UpdaterError.checksumMismatch
+            }
+        }
+
+        phase = .verifying("Assembling delta with local AI models…")
+        let stagingURL = try await Task.detached(priority: .userInitiated) {
+            try Self.assembleDeltaApp(from: archiveURL, cloningStaticResourcesFrom: installedAppURL)
+        }.value
+
+        do {
+            phase = .verifying("Verifying Apple code signature…")
+            try await Task.detached(priority: .userInitiated) {
+                try Self.verifyAppCodeSignature(at: stagingURL)
+            }.value
+            Self.log.notice("Delta update assembled and passed strict Apple codesign verification.")
+            return stagingURL
+        } catch {
+            try? FileManager.default.removeItem(at: stagingURL)
+            throw error
+        }
+    }
+
+    private func stageFromFullDMG(
+        _ dmgAsset: ReleaseAssetInfo,
+        release: GitHubReleaseInfo,
+        token: String?
+    ) async throws -> URL {
+        phase = .downloading(release, downloadedBytes: 0, totalBytes: dmgAsset.sizeBytes)
+        var downloadedDMG: URL?
+        var mountedVolume: URL?
+
+        defer {
+            if let mountedVolume {
+                Self.detachDMG(at: mountedVolume)
+            }
+            if let downloadedDMG {
+                try? FileManager.default.removeItem(at: downloadedDMG)
+            }
+        }
+
+        let dmgURL = try await Self.downloadAsset(dmgAsset, token: token, fileExtension: "dmg") { [weak self] written, total in
+            Task { @MainActor [weak self] in
+                guard let self, case .downloading = self.phase else { return }
+                self.phase = .downloading(release, downloadedBytes: written, totalBytes: total)
+            }
+        }
+        downloadedDMG = dmgURL
+        try Task.checkCancellation()
+
+        if let expectedHash = dmgAsset.expectedSHA256 {
+            phase = .verifying("Verifying SHA-256 checksum…")
+            let actualHash = try await Task.detached(priority: .userInitiated) {
+                try Self.sha256Hex(of: dmgURL)
+            }.value
+            guard actualHash.caseInsensitiveCompare(expectedHash) == .orderedSame else {
+                throw UpdaterError.checksumMismatch
+            }
+        }
+
+        phase = .verifying("Mounting disk image…")
+        let mountPoint = try await Task.detached(priority: .userInitiated) {
+            try Self.attachDMG(at: dmgURL)
+        }.value
+        mountedVolume = mountPoint
+
+        let mountedApp = try Self.findAppBundle(in: mountPoint)
+
+        phase = .verifying("Verifying Apple code signature…")
+        try await Task.detached(priority: .userInitiated) {
+            try Self.verifyAppCodeSignature(at: mountedApp)
+        }.value
+
+        let stagingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GlanceUpdateStaging-\(UUID().uuidString).app")
+        try? FileManager.default.removeItem(at: stagingURL)
+        try await Task.detached(priority: .userInitiated) {
+            try Self.copyAppBundle(from: mountedApp, to: stagingURL)
+        }.value
+        return stagingURL
     }
 
     // MARK: - Networking & Verification Helpers
@@ -349,39 +426,61 @@ final class UpdaterController {
         }
 
         let decoded = try JSONDecoder().decode(GHReleaseDTO.self, from: data)
-        guard let dmgAsset = decoded.assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") }),
-              let apiURL = URL(string: dmgAsset.url),
-              let browserURL = URL(string: dmgAsset.browserDownloadURL),
+        let body = decoded.body ?? ""
+        guard let dmgRaw = decoded.assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") }),
+              let dmgAPIURL = URL(string: dmgRaw.url),
+              let dmgBrowserURL = URL(string: dmgRaw.browserDownloadURL),
               let htmlURL = URL(string: decoded.htmlURL)
         else {
             throw UpdaterError.noDMGAssetFound
         }
 
+        let dmgAsset = ReleaseAssetInfo(
+            name: dmgRaw.name,
+            apiURL: dmgAPIURL,
+            browserURL: dmgBrowserURL,
+            sizeBytes: dmgRaw.size,
+            expectedSHA256: extractSHA256(for: dmgRaw.name, from: body, allowFallbackSingleHash: true)
+        )
+
+        var deltaAsset: ReleaseAssetInfo?
+        if let deltaRaw = decoded.assets.first(where: {
+            let lower = $0.name.lowercased()
+            return lower.contains("delta") && lower.hasSuffix(".tar.gz")
+        }),
+           let deltaAPIURL = URL(string: deltaRaw.url),
+           let deltaBrowserURL = URL(string: deltaRaw.browserDownloadURL) {
+            deltaAsset = ReleaseAssetInfo(
+                name: deltaRaw.name,
+                apiURL: deltaAPIURL,
+                browserURL: deltaBrowserURL,
+                sizeBytes: deltaRaw.size,
+                expectedSHA256: extractSHA256(for: deltaRaw.name, from: body, allowFallbackSingleHash: false)
+            )
+        }
+
         let version = decoded.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
-        let body = decoded.body ?? ""
         return GitHubReleaseInfo(
             tagName: decoded.tagName,
             version: version,
             title: decoded.name?.isEmpty == false ? decoded.name! : "Glance Enhanced \(decoded.tagName)",
             notes: body,
             htmlURL: htmlURL,
-            dmgAssetName: dmgAsset.name,
-            dmgAPIURL: apiURL,
-            dmgBrowserURL: browserURL,
-            dmgSizeBytes: dmgAsset.size,
-            expectedSHA256: extractSHA256(from: body)
+            dmgAsset: dmgAsset,
+            deltaAsset: deltaAsset
         )
     }
 
-    private nonisolated static func downloadDMG(
-        for release: GitHubReleaseInfo,
+    private nonisolated static func downloadAsset(
+        _ asset: ReleaseAssetInfo,
         token: String?,
+        fileExtension: String,
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> URL {
         // Private GitHub repos require `GET <asset.url>` with `Accept: application/octet-stream` and Bearer auth.
         // The task delegate strips Authorization cleanly on cross-host 302 redirect to S3 pre-signed download URLs
         // AND streams live byte-level progress updates to the UI.
-        let url = (token != nil) ? release.dmgAPIURL : release.dmgBrowserURL
+        let url = (token != nil) ? asset.apiURL : asset.browserURL
         var request = URLRequest(url: url)
         request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
         if let token {
@@ -389,7 +488,7 @@ final class UpdaterController {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
-        let delegate = DownloadProgressDelegate(expectedBytes: release.dmgSizeBytes, onProgress: onProgress)
+        let delegate = DownloadProgressDelegate(expectedBytes: asset.sizeBytes, onProgress: onProgress)
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
 
@@ -400,10 +499,57 @@ final class UpdaterController {
         }
 
         let destURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GlanceUpdate-\(UUID().uuidString).dmg")
+            .appendingPathComponent("GlanceUpdate-\(UUID().uuidString).\(fileExtension)")
         try? FileManager.default.removeItem(at: destURL)
         try FileManager.default.moveItem(at: tempURL, to: destURL)
         return destURL
+    }
+
+    /// Extracts a ~3-4 MB delta `.tar.gz` and locally clones unchanged static Core ML models and MP4 videos
+    /// from the currently installed app bundle using APFS copy-on-write (`cp -cR`).
+    private nonisolated static func assembleDeltaApp(
+        from archiveURL: URL,
+        cloningStaticResourcesFrom installedAppURL: URL
+    ) throws -> URL {
+        let fm = FileManager.default
+        let extractDir = fm.temporaryDirectory.appendingPathComponent("GlanceDeltaExtract-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: extractDir) }
+
+        let (tarStatus, _, tarErr) = runProcess("/usr/bin/tar", arguments: ["-xzf", archiveURL.path, "-C", extractDir.path])
+        guard tarStatus == 0 else {
+            throw UpdaterError.copyFailed("Failed to extract delta archive: \(tarErr)")
+        }
+
+        let extractedApp = try findAppBundle(in: extractDir)
+        let stagingURL = fm.temporaryDirectory.appendingPathComponent("GlanceUpdateStaging-\(UUID().uuidString).app")
+        try? fm.removeItem(at: stagingURL)
+        try fm.moveItem(at: extractedApp, to: stagingURL)
+
+        let srcResources = installedAppURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+        let dstResources = stagingURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+        if let existingItems = try? fm.contentsOfDirectory(atPath: srcResources.path) {
+            for item in existingItems {
+                let isStaticAsset = item.hasSuffix(".mlmodelc") || item.hasSuffix(".mp4")
+                guard isStaticAsset else { continue }
+                let dstItem = dstResources.appendingPathComponent(item)
+                // Never overwrite a model/video if the delta archive intentionally shipped an updated one.
+                guard !fm.fileExists(atPath: dstItem.path) else { continue }
+                let srcItem = srcResources.appendingPathComponent(item)
+                let (cloneStatus, _, _) = runProcess("/bin/cp", arguments: ["-cR", srcItem.path, dstItem.path])
+                if cloneStatus != 0 {
+                    let (copyStatus, _, copyErr) = runProcess("/bin/cp", arguments: ["-R", srcItem.path, dstItem.path])
+                    guard copyStatus == 0 else {
+                        try? fm.removeItem(at: stagingURL)
+                        throw UpdaterError.copyFailed("Failed to clone \(item): \(copyErr)")
+                    }
+                }
+            }
+        }
+
+        // Ensure staged files carry no stale immutable flags before codesign verification or swap.
+        _ = runProcess("/usr/bin/chflags", arguments: ["-R", "nouchg", stagingURL.path])
+        return stagingURL
     }
 
     private nonisolated static func sha256Hex(of fileURL: URL) throws -> String {
@@ -419,13 +565,28 @@ final class UpdaterController {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private nonisolated static func extractSHA256(from releaseNotes: String) -> String? {
+    private nonisolated static func extractSHA256(
+        for assetName: String,
+        from releaseNotes: String,
+        allowFallbackSingleHash: Bool
+    ) -> String? {
         guard let regex = try? NSRegularExpression(pattern: #"\b[0-9a-fA-F]{64}\b"#) else { return nil }
-        let range = NSRange(releaseNotes.startIndex..<releaseNotes.endIndex, in: releaseNotes)
-        guard let match = regex.firstMatch(in: releaseNotes, range: range),
-              let swiftRange = Range(match.range, in: releaseNotes)
-        else { return nil }
-        return String(releaseNotes[swiftRange]).lowercased()
+        let lowerAsset = assetName.lowercased()
+        for line in releaseNotes.components(separatedBy: .newlines) {
+            guard line.lowercased().contains(lowerAsset) else { continue }
+            let range = NSRange(line.startIndex..<line.endIndex, in: line)
+            if let match = regex.firstMatch(in: line, range: range),
+               let swiftRange = Range(match.range, in: line) {
+                return String(line[swiftRange]).lowercased()
+            }
+        }
+        guard allowFallbackSingleHash else { return nil }
+        let fullRange = NSRange(releaseNotes.startIndex..<releaseNotes.endIndex, in: releaseNotes)
+        let allMatches = regex.matches(in: releaseNotes, range: fullRange)
+        if allMatches.count == 1, let swiftRange = Range(allMatches[0].range, in: releaseNotes) {
+            return String(releaseNotes[swiftRange]).lowercased()
+        }
+        return nil
     }
 
     private nonisolated static func attachDMG(at dmgURL: URL) throws -> URL {

@@ -6,7 +6,7 @@
   <p>Enhanced Edition maintained by <strong>Circuit (<a href="https://github.com/circuit184">@circuit184</a>)</strong> · Built upon the original <a href="https://github.com/jonnyoo/glance">Glance</a> by <strong>Jonathan Zhou (<a href="https://github.com/jonnyoo">@jonnyoo</a>)</strong></p>
 
   <p>
-    <img alt="Release v1.19" src="https://img.shields.io/badge/Release-v1.19%20(Build%2021)-30D158?style=for-the-badge&logo=apple">
+    <img alt="Release v1.20" src="https://img.shields.io/badge/Release-v1.20%20(Build%2024)-30D158?style=for-the-badge&logo=apple">
     <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B%20Sequoia-0A84FF?style=for-the-badge&logo=apple">
     <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-M--Series%20Native-BF5AF2?style=for-the-badge">
     <img alt="Stack" src="https://img.shields.io/badge/Swift%20%7C%20C11%20%7C%20Metal%20%7C%20vDSP-FF9F0A?style=for-the-badge">
@@ -155,6 +155,7 @@ flowchart LR
 - **v1.17:** Complete 8-point security hardening audit — closed Cancel bypass, two-app switch bypass, lockout hover bypass, Keychain SHA-256 policy seal, Force Quit hiding while locked, Walk-Away smart occlusion + 2-strike rule, and bidirectional App Lock / Walk-Away camera sync.
 - **v1.18:** Removed all third-party dependencies (replaced Sparkle with a native zero-dependency GitHub Releases updater supporting private repos via Keychain token, SHA-256 + Apple `codesign` Team ID verification, and atomic self-updating).
 - **v1.19:** Added uninstall-lock-aware updater elevation — automatically detects `root:wheel` + `uchg` protected installations, prompts macOS Administrator authorization, swaps the verified update, and re-locks `root:wheel` + `uchg` automatically.
+- **v1.20:** Added Smart Delta Updates (~4 MB updates instead of 89 MB) by cloning unchanged local Core ML models via APFS and verifying the reassembled bundle with strict Apple `codesign`, with automatic fallback to the full DMG.
 
 </details>
 
@@ -167,7 +168,7 @@ flowchart LR
 - **Apple Silicon Mac** (M1 / M2 / M3 / M4 / M5 recommended)
 
 ### Steps
-1. Download **`Glance-1.19-FastUnlock.dmg`** from the [Releases](https://github.com/circuit184/glance-enhanced/releases/latest) page.
+1. Download **`Glance-1.20-FastUnlock.dmg`** from the [Releases](https://github.com/circuit184/glance-enhanced/releases/latest) page.
 2. Open the `.dmg` and drag **Glance** into `/Applications`.
 3. Launch **Glance** and grant:
    - **Camera** — on-device face & anti-spoof scanning (frames stay in memory)

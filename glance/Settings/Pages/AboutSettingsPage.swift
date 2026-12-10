@@ -155,8 +155,13 @@ struct AboutSettingsPage: View {
         case .upToDate(let date):
             return "You're up to date (checked \(date.formatted(date: .omitted, time: .shortened)))."
         case .updateAvailable(let release):
-            let mb = Double(release.dmgSizeBytes) / (1024 * 1024)
-            let hashBadge = release.expectedSHA256 != nil ? "SHA-256 + Apple signature verified" : "Apple signature verified"
+            if let delta = release.deltaAsset, UpdaterController.canApplyDeltaLocally() {
+                let deltaMB = Double(delta.sizeBytes) / (1024 * 1024)
+                let hashBadge = delta.expectedSHA256 != nil ? "SHA-256 + Apple signature verified" : "Apple signature verified"
+                return String(format: "%.1f MB fast delta update · %@", deltaMB, hashBadge)
+            }
+            let mb = Double(release.dmgAsset.sizeBytes) / (1024 * 1024)
+            let hashBadge = release.dmgAsset.expectedSHA256 != nil ? "SHA-256 + Apple signature verified" : "Apple signature verified"
             return String(format: "%.1f MB · %@", mb, hashBadge)
         case .downloading(_, let downloaded, let total):
             let doneMB = Double(downloaded) / (1024 * 1024)
