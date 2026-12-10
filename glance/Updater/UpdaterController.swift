@@ -34,7 +34,7 @@ enum UpdatePhase: Equatable {
     case checking
     case upToDate(lastChecked: Date)
     case updateAvailable(GitHubReleaseInfo)
-    case downloading(GitHubReleaseInfo, progress: Double)
+    case downloading(GitHubReleaseInfo, downloadedBytes: Int64, totalBytes: Int64)
     case verifying(String)
     case installing
     case error(String)
@@ -130,7 +130,7 @@ final class UpdaterController {
     func cancelActiveOperation() {
         activeTask?.cancel()
         activeTask = nil
-        if case .downloading(let release, _) = phase {
+        if case .downloading(let release, _, _) = phase {
             phase = .updateAvailable(release)
         } else if case .checking = phase {
             phase = .idle
@@ -209,7 +209,7 @@ final class UpdaterController {
     // MARK: - Download, Verify & Atomic Install
 
     private func downloadVerifyAndInstall(_ release: GitHubReleaseInfo) async {
-        phase = .downloading(release, progress: 0)
+        phase = .downloading(release, downloadedBytes: 0, totalBytes: release.dmgSizeBytes)
         var downloadedDMG: URL?
         var mountedVolume: URL?
 
@@ -224,10 +224,10 @@ final class UpdaterController {
 
         do {
             let token = Self.readGitHubToken()
-            let dmgURL = try await Self.downloadDMG(for: release, token: token) { [weak self] progress in
+            let dmgURL = try await Self.downloadDMG(for: release, token: token) { [weak self] written, total in
                 Task { @MainActor [weak self] in
                     guard let self, case .downloading = self.phase else { return }
-                    self.phase = .downloading(release, progress: progress)
+                    self.phase = .downloading(release, downloadedBytes: written, totalBytes: total)
                 }
             }
             downloadedDMG = dmgURL
@@ -376,10 +376,11 @@ final class UpdaterController {
     private nonisolated static func downloadDMG(
         for release: GitHubReleaseInfo,
         token: String?,
-        onProgress: @escaping @Sendable (Double) -> Void
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> URL {
         // Private GitHub repos require `GET <asset.url>` with `Accept: application/octet-stream` and Bearer auth.
-        // URLSession automatically strips Authorization on cross-host 302 redirect to S3 pre-signed download URLs.
+        // The task delegate strips Authorization cleanly on cross-host 302 redirect to S3 pre-signed download URLs
+        // AND streams live byte-level progress updates to the UI.
         let url = (token != nil) ? release.dmgAPIURL : release.dmgBrowserURL
         var request = URLRequest(url: url)
         request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
@@ -389,10 +390,10 @@ final class UpdaterController {
         }
 
         let delegate = DownloadProgressDelegate(expectedBytes: release.dmgSizeBytes, onProgress: onProgress)
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
 
-        let (tempURL, response) = try await session.download(for: request)
+        let (tempURL, response) = try await session.download(for: request, delegate: delegate)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             throw UpdaterError.downloadFailed(code)
@@ -690,13 +691,31 @@ private nonisolated struct GHReleaseDTO: Decodable, Sendable {
     }
 }
 
-private nonisolated final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, Sendable {
+private nonisolated final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let expectedBytes: Int64
-    private let onProgress: @Sendable (Double) -> Void
+    private let onProgress: @Sendable (Int64, Int64) -> Void
+    private let lock = NSLock()
+    private var lastReportedBytes: Int64 = 0
 
-    init(expectedBytes: Int64, onProgress: @escaping @Sendable (Double) -> Void) {
+    init(expectedBytes: Int64, onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
         self.expectedBytes = expectedBytes
         self.onProgress = onProgress
+    }
+
+    /// Strip GitHub `Authorization` header when redirected to cross-host pre-signed S3/Azure asset storage.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        var redirected = request
+        if request.url?.host != task.originalRequest?.url?.host {
+            redirected.setValue(nil, forHTTPHeaderField: "Authorization")
+            redirected.setValue(nil, forHTTPHeaderField: "Accept")
+        }
+        completionHandler(redirected)
     }
 
     func urlSession(
@@ -708,8 +727,16 @@ private nonisolated final class DownloadProgressDelegate: NSObject, URLSessionDo
     ) {
         let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : expectedBytes
         guard total > 0 else { return }
-        let ratio = min(1.0, max(0.0, Double(totalBytesWritten) / Double(total)))
-        onProgress(ratio)
+        // Throttle UI updates to every ~256 KB (or completion) so MainActor stays silky smooth.
+        lock.lock()
+        let shouldReport = (totalBytesWritten - lastReportedBytes >= 262_144) || (totalBytesWritten >= total)
+        if shouldReport {
+            lastReportedBytes = totalBytesWritten
+        }
+        lock.unlock()
+        if shouldReport {
+            onProgress(min(totalBytesWritten, total), total)
+        }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
