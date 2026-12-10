@@ -86,7 +86,7 @@ struct AboutSettingsPage: View {
             SettingsGroupDivider()
 
             SettingsActionRowContent(
-                title: "GitHub Releases",
+                title: "Download Page & Releases",
                 buttonTitle: "Open"
             ) {
                 NSWorkspace.shared.open(UpdaterController.releasesPageURL)
@@ -135,7 +135,7 @@ struct AboutSettingsPage: View {
         case .idle, .upToDate, .error:
             return "Check for Updates"
         case .checking:
-            return "Checking GitHub Releases…"
+            return "Checking for Updates…"
         case .updateAvailable(let release):
             return "Update Available: v\(release.version)"
         case .downloading(let release, let downloaded, let total, _):
@@ -151,9 +151,9 @@ struct AboutSettingsPage: View {
     private var updateRowSubtitle: String? {
         switch updater.phase {
         case .idle:
-            return "Locked to official signed channel · github.com/\(UpdaterController.repoOwner)/\(UpdaterController.repoName)"
+            return "Fast CDN · circuitpx.github.io · Signed official release"
         case .checking:
-            return "Contacting GitHub Releases API…"
+            return "Refreshing from circuitpx.github.io CDN…"
         case .upToDate(let date):
             return "You're up to date (checked \(date.formatted(date: .omitted, time: .shortened)))."
         case .updateAvailable(let release):
@@ -192,17 +192,20 @@ struct AboutSettingsPage: View {
     private var updateActionControl: some View {
         switch updater.phase {
         case .updateAvailable(let release):
-            Button {
-                updater.installAvailableUpdate()
-            } label: {
-                Text("Install v\(release.version)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(GlanceTheme.accent))
+            HStack(spacing: 6) {
+                refreshUpdateButton
+                Button {
+                    updater.installAvailableUpdate()
+                } label: {
+                    Text("Install v\(release.version)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(GlanceTheme.accent))
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         case .checking, .downloading:
             Button {
                 updater.cancelActiveOperation()
@@ -219,20 +222,39 @@ struct AboutSettingsPage: View {
         case .verifying, .installing:
             EmptyView()
         default:
-            Button {
-                updater.checkForUpdates()
-            } label: {
-                Text("Check")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(SettingsMetrics.textPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(SettingsMetrics.rowColor))
-                    .overlay(Capsule().strokeBorder(SettingsMetrics.rowBorder, lineWidth: SettingsMetrics.rowBorderWidth))
+            HStack(spacing: 6) {
+                refreshUpdateButton
+                Button {
+                    updater.checkForUpdates()
+                } label: {
+                    Text("Check")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SettingsMetrics.textPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(SettingsMetrics.rowColor))
+                        .overlay(Capsule().strokeBorder(SettingsMetrics.rowBorder, lineWidth: SettingsMetrics.rowBorderWidth))
+                }
+                .buttonStyle(.plain)
+                .disabled(!updater.canCheckForUpdates)
             }
-            .buttonStyle(.plain)
-            .disabled(!updater.canCheckForUpdates)
         }
+    }
+
+    private var refreshUpdateButton: some View {
+        Button {
+            updater.checkForUpdates()
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(SettingsMetrics.textPrimary)
+                .frame(width: 26, height: 24)
+                .background(Capsule().fill(SettingsMetrics.rowColor))
+                .overlay(Capsule().strokeBorder(SettingsMetrics.rowBorder, lineWidth: SettingsMetrics.rowBorderWidth))
+        }
+        .buttonStyle(.plain)
+        .disabled(!updater.canCheckForUpdates)
+        .help("Refresh update status")
     }
 
     private var creditsSection: some View {

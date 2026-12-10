@@ -54,8 +54,10 @@ enum UpdatePhase: Equatable {
 final class UpdaterController {
     nonisolated static let repoOwner = "circuitpx"
     nonisolated static let repoName = "glance-enhanced"
-    nonisolated static let releasesPageURL = URL(string: "https://github.com/circuitpx/glance-enhanced/releases")!
-    nonisolated private static let primaryManifestURL = URL(string: "https://github.com/circuitpx/glance-enhanced/releases/latest/download/update-manifest.json")!
+    nonisolated static let releasesPageURL = URL(string: "https://circuitpx.github.io/glance-enhanced/")!
+    /// Fastly edge CDN on GitHub Pages (much faster than objects.githubusercontent.com in India/APAC).
+    nonisolated private static let primaryManifestURL = URL(string: "https://circuitpx.github.io/glance-enhanced/updates/update-manifest.json")!
+    nonisolated private static let secondaryManifestURL = URL(string: "https://github.com/circuitpx/glance-enhanced/releases/latest/download/update-manifest.json")!
     nonisolated private static let fallbackAPIURL = URL(string: "https://api.github.com/repos/circuitpx/glance-enhanced/releases/latest")!
     nonisolated private static let expectedTeamID = "P9M4ZUY79Q"
     nonisolated private static let expectedBundleID = "com.jonathan.glance"
@@ -370,11 +372,14 @@ final class UpdaterController {
 
     // MARK: - Networking & Verification Helpers
 
-    /// Fetches the latest official release via the zero-rate-limit static manifest first,
-    /// falling back automatically to the public GitHub Releases API.
+    /// Fetches the latest official release via the fast `circuitpx.github.io` CDN manifest first,
+    /// falling back automatically to GitHub Releases manifest and public GitHub Releases API.
     private nonisolated static func fetchLatestRelease() async throws -> GitHubReleaseInfo {
-        if let manifestRelease = try? await fetchFromManifest(url: primaryManifestURL) {
-            return manifestRelease
+        if let cdnRelease = try? await fetchFromManifest(url: primaryManifestURL) {
+            return cdnRelease
+        }
+        if let ghManifestRelease = try? await fetchFromManifest(url: secondaryManifestURL) {
+            return ghManifestRelease
         }
         return try await fetchFromPublicGitHubAPI()
     }
@@ -502,7 +507,8 @@ final class UpdaterController {
         guard url.scheme?.lowercased() == "https",
               let host = url.host?.lowercased()
         else { return false }
-        return host == "github.com"
+        return host == "circuitpx.github.io"
+            || host == "github.com"
             || host == "api.github.com"
             || host == "raw.githubusercontent.com"
             || host.hasSuffix(".githubusercontent.com")
