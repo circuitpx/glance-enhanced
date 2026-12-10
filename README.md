@@ -6,7 +6,7 @@
   <p>Built & maintained by <strong>Circuit (<a href="https://github.com/circuitpx">@circuitpx</a>)</strong> · Enhanced from the open-source <a href="https://github.com/jonnyoo/glance">Glance</a> by <strong>Jonathan Zhou (<a href="https://github.com/jonnyoo">@jonnyoo</a>)</strong></p>
 
   <p>
-    <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><img alt="Release v1.21" src="https://img.shields.io/badge/Release-v1.21-30D158?style=for-the-badge&logo=apple"></a>
+    <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><img alt="Release v1.21.1" src="https://img.shields.io/badge/Release-v1.21.1-30D158?style=for-the-badge&logo=apple"></a>
     <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B%20Sequoia-0A84FF?style=for-the-badge&logo=apple">
     <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-M--Series%20Native-BF5AF2?style=for-the-badge">
     <img alt="Zero Dependencies" src="https://img.shields.io/badge/Dependencies-Zero%203rd--Party-FF9F0A?style=for-the-badge">
@@ -14,10 +14,10 @@
   </p>
 
   <p>
-    <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><b>Download v1.21</b></a> ·
+    <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><b>Download v1.21.1</b></a> ·
     <a href="#-interface-showcase"><b>Screenshots</b></a> ·
-    <a href="#-facial-scan-speed--benchmarks"><b>Benchmarks</b></a> ·
     <a href="#-installation-guide-easy-step-by-step"><b>Install Guide</b></a> ·
+    <a href="#-facial-scan-speed--benchmarks"><b>Benchmarks</b></a> ·
     <a href="#%EF%B8%8F-how-to-fully-uninstall"><b>Uninstall Guide</b></a> ·
     <a href="#-credits--acknowledgments"><b>Credits</b></a>
   </p>
@@ -47,6 +47,49 @@ Every protection lives inside a Touch-ID-gated Settings window (invisible to `Cm
 <p align="center">
   <img src="docs/screenshots/security-center-and-menubar.jpg" alt="Glance Enhanced Security Center and Menu Bar Controls" width="100%">
 </p>
+
+---
+
+## 📦 Installation Guide (Easy Step-by-Step)
+
+### Requirements
+- **macOS 15 Sequoia** or later
+- **Apple Silicon Mac** (M1 / M2 / M3 / M4 / M5)
+
+> [!IMPORTANT]
+> **Why does macOS show a warning when opening Glance Enhanced?**
+> Glance Enhanced is a free, open-source project and is **not submitted to Apple's paid notarization service**. Because of that, macOS Gatekeeper will pop up a message like *"Apple could not verify glance"* or *"glance is damaged and can't be opened"* the very first time you open it. This is normal for independent Mac apps — follow either simple option below (takes 15 seconds) and you'll never see the warning again!
+
+### Step 1 — Download & Move to Applications
+1. Download **`Glance-1.21.1-FastUnlock.dmg`** from the [**Latest Release**](https://github.com/circuitpx/glance-enhanced/releases/latest).
+2. Double-click the downloaded `.dmg` file.
+3. Drag **glance** into the **Applications** folder shortcut.
+
+### Step 2 — Allow macOS to Open It (Pick Either Method)
+
+#### Method A — Using System Settings *(No Terminal Needed)*
+1. Open your **Applications** folder and double-click **glance** once.
+2. When Apple's warning popup appears, click **Done** (or **Cancel** — do **not** click *Move to Trash*).
+3. Open **System Settings** → **Privacy & Security**.
+4. Scroll down to the **Security** section — you will see: *"glance was blocked to protect your Mac."*
+5. Click **Open Anyway**, enter your Mac password or use Touch ID, and click **Open**!
+
+#### Method B — 1-Line Terminal Fix *(Fastest — Use This If macOS Says "App Is Damaged")*
+1. Open the **Terminal** app *(press `Cmd + Space`, type `Terminal`, and hit Enter)*.
+2. Copy and paste this single line and press **Enter**:
+   ```bash
+   xattr -cr /Applications/glance.app
+   ```
+   *(What this does: removes Apple's "downloaded from the internet" quarantine tag from Glance so macOS lets it open cleanly. It does not change any macOS system settings.)*
+3. Now double-click **glance** in your **Applications** folder — it opens right away!
+
+### Step 3 — First-Time Setup
+1. Follow the quick on-screen onboarding to scan your face and save your Mac password (encrypted with Touch ID).
+2. Grant **Camera** and **Accessibility** permissions when prompted (**Location** is optional for Trusted Places).
+3. Future updates install automatically in ~2 seconds from **Settings → About** (~6.4 MB Smart Delta, zero setup required).
+
+> [!NOTE]
+> **Security Transparency:** MacBook webcams are 2D RGB sensors without Apple's infrared 3D TrueDepth hardware. While Glance Enhanced layers dual neural anti-spoofing, screen-glare/sheen analysis, closed-eye/attention gates, and hardware-level memory & tamper hardening, no RGB webcam can match dedicated IR depth sensors against high-resolution video replay attacks.
 
 ---
 
@@ -137,7 +180,7 @@ flowchart LR
 <details>
 <summary><strong>3. Master Protection, C11 Memory Safety & Zero-Token Auto-Updater</strong></summary>
 
-- **Master Settings Lock:** Requires Touch ID / Mac password to open Settings (auto-relocks on close, sleep, lock, or 3 min idle) and stays in `.accessory` mode (hidden from `Cmd+Option+Esc` Force Quit) while locked.
+- **Master Settings Lock:** Requires Touch ID / Mac password to open Settings (auto-relocks on close, sleep, lock, or 3 min idle) and stays in `.accessory` mode (hidden from `Cmd+Option+Esc` Force Quit) while locked. Destructive actions like **Clear all data** require Touch ID / Mac password immediately before the confirmation popup even opens.
 - **Tamper-Sealed `policy.enc`:** Critical security settings are AES-256-GCM encrypted and sealed with a **SHA-256 digest in macOS Keychain**, detecting both `defaults write` edits and file deletion/rollback.
 - **C11 `mlock` + `memset_s`:** Decrypted password buffers are pinned in physical RAM while typing (never swapped to disk) and wiped with C11 `memset_s` so the compiler cannot optimize away clearing.
 - **Locked Official Auto-Updater:** Pulls updates directly from `circuitpx/glance-enhanced` Releases with **zero tokens and zero API rate limits**, applies ~6.4 MB Smart Deltas via APFS local model cloning, verifies **SHA-256 + strict Apple `codesign` + hardcoded Developer Team ID**, and preserves `root:wheel` + `uchg` uninstall locks automatically.
@@ -145,59 +188,16 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>4. Release History (v1.3 → v1.21)</strong></summary>
+<summary><strong>4. Release History (v1.3 → v1.21.1)</strong></summary>
 
 - **v1.3:** Fast Apple Silicon unlock pipeline, camera pre-warm, adaptive rolling template learning, glasses support.
 - **v1.4 – v1.6:** Closed-eye detection, dual Core ML neural anti-spoof (`AntiSpoofV1SE` + `AntiSpoofV2`), looking-at-screen attention gate.
 - **v1.7 – v1.8:** Fast rim light (`≤40%` luma + dark background), Walk-Away Auto-Lock, encrypted intruder logs & repeat-intruder tracker, Master UI Lock & `policy.enc` tamper vault.
 - **v1.9 – v1.15:** Dynamic Island App Lock (`NotchShape`), zero-flash suppression, App Lock rim light & auto Touch ID fallback, Lending Mode, Global Panic Lock, Failed-Attempt Lockout, zero-window background relock.
 - **v1.16 – v1.17:** Native C11 `mlock`/`memset_s` + `AXObserver` core, Metal GPU luma shader, `Accelerate` (`vDSP`) SIMD math, tilted/angled viewing fix, and full 8-point security hardening audit (including Walk-Away occlusion guard & Keychain policy seal).
-- **v1.18 – v1.21:** Removed all third-party dependencies (replaced Sparkle with a native locked GitHub Releases updater), added `root:wheel`/`uchg` uninstall-lock elevation + auto re-lock, ~6.4 MB Smart Delta updates with real-time 16 fps progress bar, simplified built-in-camera-only UI, and zero-token public manifest release channel.
+- **v1.18 – v1.21.1:** Removed all third-party dependencies (replaced Sparkle with a native locked GitHub Releases updater), added `root:wheel`/`uchg` uninstall-lock elevation + auto re-lock, ~6.4 MB Smart Delta updates with real-time 16 fps progress bar, simplified built-in-camera-only UI, zero-token public manifest release channel, and Touch ID / Mac password gate directly on **Clear all data**.
 
 </details>
-
----
-
-## 📦 Installation Guide (Easy Step-by-Step)
-
-### Requirements
-- **macOS 15 Sequoia** or later
-- **Apple Silicon Mac** (M1 / M2 / M3 / M4 / M5)
-
-> [!IMPORTANT]
-> **Why does macOS show a warning when opening Glance Enhanced?**
-> Glance Enhanced is a free, open-source project and is **not submitted to Apple's paid notarization service**. Because of that, macOS Gatekeeper will pop up a message like *"Apple could not verify glance"* or *"glance is damaged and can't be opened"* the very first time you open it. This is normal for independent Mac apps — follow either simple option below (takes 15 seconds) and you'll never see the warning again!
-
-### Step 1 — Download & Move to Applications
-1. Download **`Glance-1.21-FastUnlock.dmg`** from the [**Latest Release**](https://github.com/circuitpx/glance-enhanced/releases/latest).
-2. Double-click the downloaded `.dmg` file.
-3. Drag **glance** into the **Applications** folder shortcut.
-
-### Step 2 — Allow macOS to Open It (Pick Either Method)
-
-#### Method A — Using System Settings *(No Terminal Needed)*
-1. Open your **Applications** folder and double-click **glance** once.
-2. When Apple's warning popup appears, click **Done** (or **Cancel** — do **not** click *Move to Trash*).
-3. Open **System Settings** → **Privacy & Security**.
-4. Scroll down to the **Security** section — you will see: *"glance was blocked to protect your Mac."*
-5. Click **Open Anyway**, enter your Mac password or use Touch ID, and click **Open**!
-
-#### Method B — 1-Line Terminal Fix *(Fastest — Use This If macOS Says "App Is Damaged")*
-1. Open the **Terminal** app *(press `Cmd + Space`, type `Terminal`, and hit Enter)*.
-2. Copy and paste this single line and press **Enter**:
-   ```bash
-   xattr -cr /Applications/glance.app
-   ```
-   *(What this does: removes Apple's "downloaded from the internet" quarantine tag from Glance so macOS lets it open cleanly. It does not change any macOS system settings.)*
-3. Now double-click **glance** in your **Applications** folder — it opens right away!
-
-### Step 3 — First-Time Setup
-1. Follow the quick on-screen onboarding to scan your face and save your Mac password (encrypted with Touch ID).
-2. Grant **Camera** and **Accessibility** permissions when prompted (**Location** is optional for Trusted Places).
-3. Future updates install automatically in ~2 seconds from **Settings → About** (~6.4 MB Smart Delta, zero setup required).
-
-> [!NOTE]
-> **Security Transparency:** MacBook webcams are 2D RGB sensors without Apple's infrared 3D TrueDepth hardware. While Glance Enhanced layers dual neural anti-spoofing, screen-glare/sheen analysis, closed-eye/attention gates, and hardware-level memory & tamper hardening, no RGB webcam can match dedicated IR depth sensors against high-resolution video replay attacks.
 
 ---
 
@@ -208,7 +208,7 @@ You can remove Glance Enhanced and every single trace of its data completely in 
 ### Option 1 — Easy Uninstall *(Recommended for Most Users)*
 1. Click the **Glance icon** in your top Menu Bar → **Settings** (authenticate with Touch ID).
 2. Open the **About** tab at the bottom.
-3. Press and hold **"Clear all data"** until it confirms — this automatically deletes your face data, encrypted password, Keychain items, logs, and stops any background watchdog.
+3. Press and hold **"Clear all data"** → authenticate with **Touch ID or Mac password** → confirm **Erase All Data**. This automatically deletes your face data, encrypted password, Keychain items, logs, and stops any background watchdog.
 4. Quit Glance from the top Menu Bar (**Quit**).
 5. Open **Applications** and drag **glance** to the **Trash** (then empty Trash).
 

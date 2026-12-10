@@ -606,9 +606,14 @@ struct GlanceOffStateView: View {
                 subtitle: "It was encrypted on another Mac, likely before a migration or Time Machine restore. "
                     + "Clear all data to set Glance up again.",
                 buttonTitle: "Clear all data",
-                action: { withAnimation(SettingsMetrics.popupAnimation) { isConfirmingClear = true } }
+                action: {
+                    Task {
+                        guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Authenticate to clear all Glance data") else { return }
+                        withAnimation(SettingsMetrics.popupAnimation) { isConfirmingClear = true }
+                    }
+                }
             )
-            .clearAllDataPopup(isPresented: $isConfirmingClear)
+            .clearAllDataPopup(isPresented: $isConfirmingClear, alreadyAuthorized: true)
         } else {
             SettingsIntroView(
                 icon: "lock.fill",

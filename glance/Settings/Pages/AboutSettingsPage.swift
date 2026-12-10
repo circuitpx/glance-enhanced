@@ -34,14 +34,17 @@ struct AboutSettingsPage: View {
             updatesGroup
             creditsSection
             SettingsGroup {
-                SettingsRowContent(title: "Clear all data") {
+                SettingsRowContent(title: "Clear all data", subtitle: "Requires Touch ID or Mac password") {
                     HoldToConfirmButton(title: "Clear") {
-                        withAnimation(SettingsMetrics.popupAnimation) { isConfirmingClear = true }
+                        Task {
+                            guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Authenticate to clear all Glance data") else { return }
+                            withAnimation(SettingsMetrics.popupAnimation) { isConfirmingClear = true }
+                        }
                     }
                 }
             }
         }
-        .clearAllDataPopup(isPresented: $isConfirmingClear)
+        .clearAllDataPopup(isPresented: $isConfirmingClear, alreadyAuthorized: true)
     }
 
     private var header: some View {
@@ -319,14 +322,17 @@ private struct CreditRow: View {
 
 extension View {
     /// The "Clear all data" confirmation, shared by About's row and the locked pages' recovery button
-    /// (`GlanceOffStateView`), so wiping everything always asks the same way.
-    func clearAllDataPopup(isPresented: Binding<Bool>) -> some View {
+    /// (`GlanceOffStateView`), so wiping everything always requires Touch ID / Mac password first.
+    func clearAllDataPopup(isPresented: Binding<Bool>, alreadyAuthorized: Bool = false) -> some View {
         settingsPopup(isPresented: isPresented) {
             ClearAllDataPopup(
+                alreadyAuthorized: alreadyAuthorized,
                 onCancel: { withAnimation(SettingsMetrics.popupAnimation) { isPresented.wrappedValue = false } },
                 onConfirm: {
                     Task {
-                        guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Erase all Glance data") else { return }
+                        if !alreadyAuthorized {
+                            guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Erase all Glance data") else { return }
+                        }
                         GlanceDataReset.clearAllDataAndRelaunch()
                     }
                 }
@@ -335,11 +341,11 @@ extension View {
     }
 }
 
-/// The final ask after "Clear" has been held: what's about to go — one tile
-/// each, wearing the matching tab's icon — then Go back beside a red Clear.
-/// Deliberately no default-action shortcut, so Return can't wipe everything
-/// by reflex.
+/// The final ask after "Clear" has been held and authenticated: what's about to go — one tile
+/// each, wearing the matching tab's icon — then Go back beside a red Erase All Data.
+/// Deliberately no default-action shortcut, so Return can't wipe everything by reflex.
 private struct ClearAllDataPopup: View {
+    let alreadyAuthorized: Bool
     let onCancel: () -> Void
     let onConfirm: () -> Void
 
@@ -349,13 +355,15 @@ private struct ClearAllDataPopup: View {
                 DrawOnSymbol(name: "square.stack.3d.up.fill")
                     .font(.system(size: 30, weight: .medium))
                     .foregroundStyle(SettingsMetrics.textPrimary)
-                // Broken by hand so the lines split evenly rather than
-                // leaving "all Glance data?" to wrap wherever it falls.
                 Text("Are you sure you want\nto clear all Glance data?")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(SettingsMetrics.textPrimary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                Text(alreadyAuthorized ? "Identity verified — this permanently resets Glance." : "Requires Touch ID or Mac password to confirm.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(SettingsMetrics.textPrimary.opacity(0.70))
+                    .multilineTextAlignment(.center)
             }
             .padding(.top, 6)
 
@@ -364,13 +372,12 @@ private struct ClearAllDataPopup: View {
                 ClearedDataTile(icon: SettingsTab.password.icon, title: "Password")
                 ClearedDataTile(icon: SettingsTab.general.icon, title: "Settings")
             }
-            // Keeps the tiles one shared height whatever their labels.
             .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 10) {
                 popupButton("Go back", fill: SettingsMetrics.neutralButtonFill,
                             foreground: SettingsMetrics.textPrimary, action: onCancel)
-                popupButton("Clear", fill: SettingsMetrics.destructiveFill,
+                popupButton("Erase All Data", fill: SettingsMetrics.destructiveFill,
                             foreground: .white, action: onConfirm)
             }
         }
