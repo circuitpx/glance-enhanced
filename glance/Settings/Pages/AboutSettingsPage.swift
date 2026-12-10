@@ -64,6 +64,10 @@ struct AboutSettingsPage: View {
             Text(versionString)
                 .font(.system(size: 12))
                 .foregroundStyle(SettingsMetrics.textSecondary)
+
+            Text("by circuitpx")
+                .font(.system(size: 11))
+                .foregroundStyle(SettingsMetrics.textTertiary)
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 16)

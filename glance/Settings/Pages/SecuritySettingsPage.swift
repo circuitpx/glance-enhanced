@@ -42,6 +42,7 @@ struct SecuritySettingsPage: View {
     @Bindable private var settings = GlanceSettings.shared
     private let store = SecurityActivityStore.shared
     private let securityState = SecurityStateController.shared
+    private let uninstallProtection = UninstallProtectionManager.shared
 
     @State private var selectedSubTab: SecuritySubTab = .protection
     @State private var isUnlocking = false
@@ -391,8 +392,53 @@ struct SecuritySettingsPage: View {
                         reason: "Disable auto-relaunch watchdog"
                     ))
                 }
+                SettingsGroupDivider()
+                SettingsRowContent(
+                    title: "System uninstall protection",
+                    subtitle: uninstallProtectionSubtitle,
+                    subtitleMaxWidth: SettingsMetrics.rowSubtitleMaxWidth
+                ) {
+                    if uninstallProtection.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 34, height: 20)
+                    } else {
+                        GlanceToggle(isOn: Binding(
+                            get: { uninstallProtection.isProtected },
+                            set: { newValue in
+                                guard newValue != uninstallProtection.isProtected else { return }
+                                Task {
+                                    if !newValue {
+                                        guard await SettingsAuthLock.shared.authorizeSensitiveAction(
+                                            reason: "Disable system uninstall protection"
+                                        ) else { return }
+                                    }
+                                    _ = await uninstallProtection.setProtected(newValue)
+                                }
+                            }
+                        ))
+                        .disabled(!uninstallProtection.isInApplicationsFolder)
+                        .opacity(uninstallProtection.isInApplicationsFolder ? 1 : 0.4)
+                    }
+                }
+            }
+            .onAppear {
+                uninstallProtection.refreshStatus()
             }
         }
+    }
+
+    private var uninstallProtectionSubtitle: String {
+        if let err = uninstallProtection.lastError, !err.isEmpty {
+            return err
+        }
+        if !uninstallProtection.isInApplicationsFolder {
+            return "Move Glance Enhanced to /Applications to enable system-level uninstall protection."
+        }
+        if uninstallProtection.isProtected {
+            return "Active — app bundle is locked with root:wheel + uchg so nobody can drag it to Trash."
+        }
+        return "Locks the app bundle with root:wheel + uchg. Requires administrator password to remove."
     }
 
     // MARK: - Walk-away auto-lock

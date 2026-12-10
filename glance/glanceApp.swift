@@ -27,7 +27,7 @@ struct glanceApp: App {
         DispatchQueue.main.async {
             delegate.bindOpenWindowAction { open(id: "settings") }
         }
-        return Window("Glance Settings", id: "settings") {
+        return Window("Glance Enhanced Settings", id: "settings") {
             SettingsWindowView(environment: appDelegate.environment)
                 .onAppear {
                     delegate.bindOpenWindowAction { open(id: "settings") }
@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if GlanceSettings.shared.hasAcknowledgedSecurityNotice {
                 startUpdaterIfNeeded()
                 promptToUnlockSessionAtLaunch()
+                UninstallProtectionManager.shared.promptEnableByDefaultIfNeeded()
             } else {
                 // Upgraded from a version before the notice existed — show it once, standalone.
                 presentPostUpdateSecurityNotice()
@@ -261,7 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let isPausedByPlaces = !environment.placesMonitor.allowsUnlock
         statusItem.button?.toolTip = hasProblem
             ? Self.permissionSummary(missing)
-            : (isLocked ? "glance is locked" : (isPausedByPlaces ? "glance is paused — not at a trusted place" : nil))
+            : (isLocked ? "Glance Enhanced is locked" : (isPausedByPlaces ? "Glance Enhanced is paused — not at a trusted place" : nil))
 
         permissionMenuItem?.isHidden = !hasProblem
         if hasProblem {
@@ -275,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     private static func permissionSummary(_ missing: [GlancePermission]) -> String {
         let names = missing.map { $0 == .camera ? "Camera" : "Accessibility" }
-        return "glance needs " + names.joined(separator: " and ") + " access"
+        return "Glance Enhanced needs " + names.joined(separator: " and ") + " access"
     }
 
     /// Custom mark, not an SF Symbol. A single-scale vector asset reports its design size with no scaling metadata, so left
@@ -391,8 +392,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             onFirstRunComplete: { [weak self] in
                 // First time Settings should appear, which also brings the Dock icon back.
                 SettingsAuthLock.shared.grantPostOnboardingAccess()
+                KeepAliveWatchdog.syncWithSetting()
                 self?.revealSettingsWindow()
                 self?.startUpdaterIfNeeded()
+                UninstallProtectionManager.shared.promptEnableByDefaultIfNeeded()
             }
         )
     }

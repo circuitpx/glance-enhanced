@@ -271,24 +271,25 @@
 				CODE_SIGN_ENTITLEMENTS = glance/glance.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 28;
-				DEVELOPMENT_TEAM = 99KWT739F7;
+				CURRENT_PROJECT_VERSION = 29;
+				DEVELOPMENT_TEAM = P9M4ZUY79Q;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = glance/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Glance Enhanced";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSCameraUsageDescription = "glance uses the camera on-device to recognize your face for unlocking your Mac, and to let you enroll and preview your face in Settings.";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_NSLocationUsageDescription = "glance uses your location only to check whether you are on a trusted Wi-Fi network or at a trusted place. It never leaves your Mac.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "glance uses your location only to check whether you are on a trusted Wi-Fi network or at a trusted place. It never leaves your Mac.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Glance Enhanced uses the camera on-device to recognize your face for unlocking your Mac, and to let you enroll and preview your face in Settings.";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 circuitpx · Glance Enhanced";
+				INFOPLIST_KEY_NSLocationUsageDescription = "Glance Enhanced uses your location only to check whether you are on a trusted Wi-Fi network or at a trusted place. It never leaves your Mac.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Glance Enhanced uses your location only to check whether you are on a trusted Wi-Fi network or at a trusted place. It never leaves your Mac.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.21.1;
+				MARKETING_VERSION = 1.22.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.glance;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -310,24 +311,25 @@
 				CODE_SIGN_ENTITLEMENTS = glance/glance.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 28;
-				DEVELOPMENT_TEAM = 99KWT739F7;
+				CURRENT_PROJECT_VERSION = 29;
+				DEVELOPMENT_TEAM = P9M4ZUY79Q;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = glance/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Glance Enhanced";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
-				INFOPLIST_KEY_NSCameraUsageDescription = "glance uses the camera on-device to recognize your face for unlocking your Mac, and to let you enroll and preview your face in Settings.";
-				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				INFOPLIST_KEY_NSLocationUsageDescription = "glance uses your location only to check whether you are on a trusted Wi-Fi network or at a trusted place. It never leaves your Mac.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "glance uses your location only to check whether you are on a trusted Wi-Fi network or at a trusted place. It never leaves your Mac.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Glance Enhanced uses the camera on-device to recognize your face for unlocking your Mac, and to let you enroll and preview your face in Settings.";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 circuitpx · Glance Enhanced";
+				INFOPLIST_KEY_NSLocationUsageDescription = "Glance Enhanced uses your location only to check whether you are on a trusted Wi-Fi network or at a trusted place. It never leaves your Mac.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Glance Enhanced uses your location only to check whether you are on a trusted Wi-Fi network or at a trusted place. It never leaves your Mac.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.21.1;
+				MARKETING_VERSION = 1.22.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.jonathan.glance;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;

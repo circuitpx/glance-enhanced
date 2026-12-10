@@ -6,7 +6,7 @@
   <p>Built & maintained by <strong>Circuit (<a href="https://github.com/circuitpx">@circuitpx</a>)</strong> · Enhanced from the open-source <a href="https://github.com/jonnyoo/glance">Glance</a> by <strong>Jonathan Zhou (<a href="https://github.com/jonnyoo">@jonnyoo</a>)</strong></p>
 
   <p>
-    <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><img alt="Release v1.21.1" src="https://img.shields.io/badge/Release-v1.21.1-30D158?style=for-the-badge&logo=apple"></a>
+    <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><img alt="Release v1.22.0" src="https://img.shields.io/badge/Release-v1.22.0-30D158?style=for-the-badge&logo=apple"></a>
     <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B%20Sequoia-0A84FF?style=for-the-badge&logo=apple">
     <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-M--Series%20Native-BF5AF2?style=for-the-badge">
     <img alt="Zero Dependencies" src="https://img.shields.io/badge/Dependencies-Zero%203rd--Party-FF9F0A?style=for-the-badge">
@@ -15,7 +15,7 @@
 
   <p>
     <a href="https://circuitpx.github.io/glance-enhanced/"><b>Website</b></a> ·
-    <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><b>Download v1.21.1</b></a> ·
+    <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><b>Download v1.22.0</b></a> ·
     <a href="#-interface-showcase"><b>Screenshots</b></a> ·
     <a href="#-installation-guide-easy-step-by-step"><b>Install Guide</b></a> ·
     <a href="#-facial-scan-speed--benchmarks"><b>Benchmarks</b></a> ·
@@ -62,7 +62,7 @@ Every protection lives inside a Touch-ID-gated Settings window (invisible to `Cm
 > Glance Enhanced is a free, open-source project and is **not submitted to Apple's paid notarization service**. Because of that, macOS Gatekeeper will pop up a message like *"Apple could not verify glance"* or *"glance is damaged and can't be opened"* the very first time you open it. This is normal for independent Mac apps — follow either simple option below (takes 15 seconds) and you'll never see the warning again!
 
 ### Step 1 — Download & Move to Applications
-1. Download **`Glance-1.21.1-FastUnlock.dmg`** from the [**Latest Release**](https://github.com/circuitpx/glance-enhanced/releases/latest).
+1. Download **`Glance-Enhanced-1.22.0.dmg`** from the [**Latest Release**](https://github.com/circuitpx/glance-enhanced/releases/latest).
 2. Double-click the downloaded `.dmg` file.
 3. Drag **glance** into the **Applications** folder shortcut.
 
@@ -189,7 +189,7 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>4. Release History (v1.3 → v1.21.1)</strong></summary>
+<summary><strong>4. Release History (v1.3 → v1.22.0)</strong></summary>
 
 - **v1.3:** Fast Apple Silicon unlock pipeline, camera pre-warm, adaptive rolling template learning, glasses support.
 - **v1.4 – v1.6:** Closed-eye detection, dual Core ML neural anti-spoof (`AntiSpoofV1SE` + `AntiSpoofV2`), looking-at-screen attention gate.
@@ -197,6 +197,7 @@ flowchart LR
 - **v1.9 – v1.15:** Dynamic Island App Lock (`NotchShape`), zero-flash suppression, App Lock rim light & auto Touch ID fallback, Lending Mode, Global Panic Lock, Failed-Attempt Lockout, zero-window background relock.
 - **v1.16 – v1.17:** Native C11 `mlock`/`memset_s` + `AXObserver` core, Metal GPU luma shader, `Accelerate` (`vDSP`) SIMD math, tilted/angled viewing fix, and full 8-point security hardening audit (including Walk-Away occlusion guard & Keychain policy seal).
 - **v1.18 – v1.21.1:** Removed all third-party dependencies (replaced Sparkle with a native locked GitHub Releases updater), added `root:wheel`/`uchg` uninstall-lock elevation + auto re-lock, ~6.4 MB Smart Delta updates with real-time 16 fps progress bar, simplified built-in-camera-only UI, zero-token public manifest release channel, and Touch ID / Mac password gate directly on **Clear all data**.
+- **v1.22.0:** Enabled system-level uninstall protection (`root:wheel` + `uchg`) & auto-relaunch watchdog by default on fresh installs with a new in-app **System uninstall protection** toggle under **Security → Protection**, updated macOS display name to **Glance Enhanced**, and branded app copyright/developer metadata to **circuitpx**.
 
 </details>
 

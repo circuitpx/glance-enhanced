@@ -149,6 +149,7 @@ final class GlanceSettings {
         static let failedAttemptLockoutEnabled = "GlanceSettings.failedAttemptLockoutEnabled"
         static let failedAttemptLockoutLimit = "GlanceSettings.failedAttemptLockoutLimit"
         static let lendingDurationMinutes = "GlanceSettings.lendingDurationMinutes"
+        static let hasPromptedSystemUninstallProtection = "GlanceSettings.hasPromptedSystemUninstallProtection"
     }
 
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -454,6 +455,12 @@ final class GlanceSettings {
             SecurityPolicyVault.saveCurrentPolicy()
         }
     }
+    /// Tracks whether Glance has already offered the one-time system-level uninstall lock prompt on a fresh install.
+    var hasPromptedSystemUninstallProtection: Bool {
+        didSet {
+            defaults.set(hasPromptedSystemUninstallProtection, forKey: Key.hasPromptedSystemUninstallProtection)
+        }
+    }
     /// Blocks virtual/software cameras (e.g. OBS Virtual Camera) and external cameras — only the physical built-in FaceTime camera works.
     var builtInCameraOnly: Bool {
         didSet {
@@ -602,7 +609,8 @@ final class GlanceSettings {
             .filter { !AppLockCatalog.isNeverLockable($0.bundleIdentifier) }
         appLockRelockPolicy = defaults.string(forKey: Key.appLockRelockPolicy)
             .flatMap(AppLockRelockPolicy.init(rawValue:)) ?? .onQuitOnly
-        keepAliveWatchdogEnabled = defaults.object(forKey: Key.keepAliveWatchdogEnabled) as? Bool ?? false
+        keepAliveWatchdogEnabled = defaults.object(forKey: Key.keepAliveWatchdogEnabled) as? Bool ?? true
+        hasPromptedSystemUninstallProtection = defaults.object(forKey: Key.hasPromptedSystemUninstallProtection) as? Bool ?? false
         builtInCameraOnly = true
         CameraDeviceCatalog.builtInCameraOnly = true
         failedAttemptLockoutEnabled = defaults.object(forKey: Key.failedAttemptLockoutEnabled) as? Bool ?? true
