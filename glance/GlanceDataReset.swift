@@ -16,7 +16,6 @@ enum GlanceDataReset {
         FaceEnrollmentStore.shared.deleteAll()
         SecurityActivityStore.shared.clearAll()
         KeepAliveWatchdog.setEnabled(false)
-        try? KeychainManager.delete(account: UpdaterController.tokenKeychainAccount)
         // Ignored on failure: the domain wipe below still sends the relaunch into onboarding, which saves a new password
         // over whatever is left.
         try? SecureCredentialManager.deletePassword()

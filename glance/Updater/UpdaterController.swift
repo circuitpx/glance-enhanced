@@ -2,11 +2,16 @@
 //  UpdaterController.swift
 //  glance
 //
-//  Zero-dependency native macOS updater powered directly by GitHub Releases
-//  (`circuit184/glance-enhanced`). Supports both private repos (via an optional
-//  read-only GitHub token stored in macOS Keychain) and public repos.
-//  Verifies SHA-256 checksum + Apple `codesign` signature & Team ID before
-//  atomically replacing the installed app bundle and relaunching.
+//  Zero-dependency, zero-token native macOS updater locked to the official public
+//  GitHub Releases channel (`circuitpx/glance-enhanced`).
+//  - Primary source: zero-rate-limit static `update-manifest.json` from Releases
+//    (with automatic fallback to GitHub Releases API).
+//  - Fast Smart Delta (~6.4 MB) updates via instant APFS local model cloning,
+//    with automatic fallback to the full 89 MB DMG if AI models ever change.
+//  - Strictly enforces SHA-256 + Apple `codesign --verify --deep --strict` +
+//    hardcoded Team ID (`P9M4ZUY79Q`) & Bundle ID so only signed official releases install.
+//  - Automatically handles `root:wheel` + `uchg` uninstall-protected installations
+//    and re-applies uninstall protection after swapping.
 //
 
 import AppKit
@@ -18,8 +23,7 @@ import os
 
 struct ReleaseAssetInfo: Equatable, Sendable {
     let name: String
-    let apiURL: URL
-    let browserURL: URL
+    let downloadURL: URL
     let sizeBytes: Int64
     let expectedSHA256: String?
 }
@@ -48,19 +52,20 @@ enum UpdatePhase: Equatable {
 @Observable
 @MainActor
 final class UpdaterController {
-    nonisolated static let repoOwner = "circuit184"
+    nonisolated static let repoOwner = "circuitpx"
     nonisolated static let repoName = "glance-enhanced"
-    nonisolated static let releasesPageURL = URL(string: "https://github.com/circuit184/glance-enhanced/releases")!
+    nonisolated static let releasesPageURL = URL(string: "https://github.com/circuitpx/glance-enhanced/releases")!
+    nonisolated private static let primaryManifestURL = URL(string: "https://github.com/circuitpx/glance-enhanced/releases/latest/download/update-manifest.json")!
+    nonisolated private static let fallbackAPIURL = URL(string: "https://api.github.com/repos/circuitpx/glance-enhanced/releases/latest")!
     nonisolated private static let expectedTeamID = "P9M4ZUY79Q"
     nonisolated private static let expectedBundleID = "com.jonathan.glance"
-    nonisolated static let tokenKeychainAccount = "github-updater-token-v1"
+    nonisolated private static let legacyTokenKeychainAccount = "github-updater-token-v1"
     private static let autoCheckKey = "GlanceUpdater.automaticallyChecksForUpdates"
     private static let autoCheckInterval: TimeInterval = 24 * 60 * 60
 
     private nonisolated static let log = Logger(subsystem: "com.jonathan.glance", category: "updater")
 
     private(set) var phase: UpdatePhase = .idle
-    private(set) var hasSavedToken: Bool = KeychainManager.exists(account: tokenKeychainAccount)
 
     var automaticallyChecksForUpdates: Bool {
         didSet {
@@ -94,7 +99,14 @@ final class UpdaterController {
     @ObservationIgnored private var hasStarted = false
 
     init() {
-        self.automaticallyChecksForUpdates = UserDefaults.standard.bool(forKey: Self.autoCheckKey)
+        // Default ON for public releases (zero rate limits, zero tokens required).
+        if UserDefaults.standard.object(forKey: Self.autoCheckKey) == nil {
+            self.automaticallyChecksForUpdates = true
+        } else {
+            self.automaticallyChecksForUpdates = UserDefaults.standard.bool(forKey: Self.autoCheckKey)
+        }
+        // Clean up any legacy private-beta token left in Keychain from earlier builds.
+        try? KeychainManager.delete(account: Self.legacyTokenKeychainAccount)
     }
 
     deinit {
@@ -107,7 +119,6 @@ final class UpdaterController {
         hasStarted = true
         rescheduleAutomaticChecks()
         if automaticallyChecksForUpdates {
-            // Gentle delayed background check so launch stays instant.
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(8))
                 guard let self, self.automaticallyChecksForUpdates else { return }
@@ -142,34 +153,6 @@ final class UpdaterController {
         }
     }
 
-    // MARK: - Private Repo Keychain Token
-
-    func saveGitHubToken(_ rawToken: String) -> Bool {
-        let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return false }
-        do {
-            try KeychainManager.save(account: Self.tokenKeychainAccount, data: data)
-            hasSavedToken = true
-            return true
-        } catch {
-            Self.log.error("Failed to store GitHub updater token: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
-    }
-
-    func removeGitHubToken() {
-        try? KeychainManager.delete(account: Self.tokenKeychainAccount)
-        hasSavedToken = false
-    }
-
-    nonisolated private static func readGitHubToken() -> String? {
-        guard let data = try? KeychainManager.read(account: tokenKeychainAccount),
-              let token = String(data: data, encoding: .utf8)
-        else { return nil }
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
     // MARK: - Periodic Scheduling
 
     private func rescheduleAutomaticChecks() {
@@ -185,7 +168,7 @@ final class UpdaterController {
         periodicTimer = timer
     }
 
-    // MARK: - Release Check
+    // MARK: - Release Check (Zero-Rate-Limit Manifest + Public GitHub API Fallback)
 
     private func performCheck(userInitiated: Bool) async {
         if userInitiated {
@@ -213,7 +196,7 @@ final class UpdaterController {
 
     // MARK: - Download, Verify & Atomic Install
 
-    /// True if this Mac's installed app bundle has the large static Core ML models needed to apply a ~3 MB delta.
+    /// True if this Mac's installed app bundle has the large static Core ML models needed to apply a ~6 MB delta.
     static func canApplyDeltaLocally() -> Bool {
         let resDir = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources", isDirectory: true)
         let required = ["ArcFace.mlmodelc", "AntiSpoofV1SE.mlmodelc", "AntiSpoofV2.mlmodelc"]
@@ -221,16 +204,15 @@ final class UpdaterController {
     }
 
     private func downloadVerifyAndInstall(_ release: GitHubReleaseInfo) async {
-        let token = Self.readGitHubToken()
         let currentAppURL = Bundle.main.bundleURL
         var stagedAppURL: URL?
 
         do {
-            // Fast path: try the ~3-4 MB Smart Delta update first if available and local static models exist.
+            // Fast path: try the ~6.4 MB Smart Delta update first if available and local static models exist.
             // If delta verification fails for any reason (e.g., an AI model changed), automatically fall back to full DMG.
             if let deltaAsset = release.deltaAsset, Self.canApplyDeltaLocally() {
                 do {
-                    stagedAppURL = try await stageFromDeltaAsset(deltaAsset, release: release, token: token, installedAppURL: currentAppURL)
+                    stagedAppURL = try await stageFromDeltaAsset(deltaAsset, release: release, installedAppURL: currentAppURL)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
@@ -240,15 +222,12 @@ final class UpdaterController {
                 }
             }
 
-            // Full DMG path (fresh install or automatic fallback if delta didn't verify).
             if stagedAppURL == nil {
-                stagedAppURL = try await stageFromFullDMG(release.dmgAsset, release: release, token: token)
+                stagedAppURL = try await stageFromFullDMG(release.dmgAsset, release: release)
             }
 
             guard !Task.isCancelled, let stagingURL = stagedAppURL else { return }
 
-            // Check whether the installed app has `sudo` uninstall protection (`root:wheel` / `uchg`)
-            // or sits in a non-writable directory.
             phase = .installing
             let protection = Self.inspectInstallProtection(for: currentAppURL)
             if protection.requiresElevation {
@@ -288,16 +267,13 @@ final class UpdaterController {
         }
     }
 
-    /// Downloads the tiny (~3-4 MB) delta archive, verifies its SHA-256, clones unchanged local Core ML models
-    /// & animations from the installed app, and runs full Apple `codesign --verify --deep --strict` + Team ID check.
     private func stageFromDeltaAsset(
         _ delta: ReleaseAssetInfo,
         release: GitHubReleaseInfo,
-        token: String?,
         installedAppURL: URL
     ) async throws -> URL {
         phase = .downloading(release, downloadedBytes: 0, totalBytes: delta.sizeBytes, isDelta: true)
-        let archiveURL = try await Self.downloadAsset(delta, token: token, fileExtension: "tar.gz") { [weak self] written, total in
+        let archiveURL = try await Self.downloadAsset(delta, fileExtension: "tar.gz") { [weak self] written, total in
             Task { @MainActor [weak self] in
                 guard let self, case .downloading = self.phase else { return }
                 self.phase = .downloading(release, downloadedBytes: written, totalBytes: total, isDelta: true)
@@ -336,8 +312,7 @@ final class UpdaterController {
 
     private func stageFromFullDMG(
         _ dmgAsset: ReleaseAssetInfo,
-        release: GitHubReleaseInfo,
-        token: String?
+        release: GitHubReleaseInfo
     ) async throws -> URL {
         phase = .downloading(release, downloadedBytes: 0, totalBytes: dmgAsset.sizeBytes, isDelta: false)
         var downloadedDMG: URL?
@@ -352,7 +327,7 @@ final class UpdaterController {
             }
         }
 
-        let dmgURL = try await Self.downloadAsset(dmgAsset, token: token, fileExtension: "dmg") { [weak self] written, total in
+        let dmgURL = try await Self.downloadAsset(dmgAsset, fileExtension: "dmg") { [weak self] written, total in
             Task { @MainActor [weak self] in
                 guard let self, case .downloading = self.phase else { return }
                 self.phase = .downloading(release, downloadedBytes: written, totalBytes: total, isDelta: false)
@@ -395,41 +370,95 @@ final class UpdaterController {
 
     // MARK: - Networking & Verification Helpers
 
+    /// Fetches the latest official release via the zero-rate-limit static manifest first,
+    /// falling back automatically to the public GitHub Releases API.
     private nonisolated static func fetchLatestRelease() async throws -> GitHubReleaseInfo {
-        let endpoint = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest")!
-        var request = URLRequest(url: endpoint)
+        if let manifestRelease = try? await fetchFromManifest(url: primaryManifestURL) {
+            return manifestRelease
+        }
+        return try await fetchFromPublicGitHubAPI()
+    }
+
+    private nonisolated static func fetchFromManifest(url: URL) async throws -> GitHubReleaseInfo {
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw UpdaterError.invalidResponse
+        }
+
+        let manifest = try JSONDecoder().decode(UpdateManifestDTO.self, from: data)
+
+        // Support optional remote redirect to a backup manifest URL if repository location ever changes.
+        if let backupRaw = manifest.backupManifestURL,
+           let backupURL = URL(string: backupRaw),
+           backupURL != url,
+           isAllowedHTTPSURL(backupURL),
+           let backupRelease = try? await fetchFromManifest(url: backupURL) {
+            return backupRelease
+        }
+
+        guard let htmlURL = URL(string: manifest.htmlURL),
+              let dmgURL = URL(string: manifest.dmg.downloadURL),
+              isAllowedHTTPSURL(dmgURL)
+        else {
+            throw UpdaterError.invalidResponse
+        }
+
+        let dmgAsset = ReleaseAssetInfo(
+            name: manifest.dmg.name,
+            downloadURL: dmgURL,
+            sizeBytes: manifest.dmg.sizeBytes,
+            expectedSHA256: manifest.dmg.sha256
+        )
+
+        var deltaAsset: ReleaseAssetInfo?
+        if let d = manifest.delta,
+           let deltaURL = URL(string: d.downloadURL),
+           isAllowedHTTPSURL(deltaURL) {
+            deltaAsset = ReleaseAssetInfo(
+                name: d.name,
+                downloadURL: deltaURL,
+                sizeBytes: d.sizeBytes,
+                expectedSHA256: d.sha256
+            )
+        }
+
+        return GitHubReleaseInfo(
+            tagName: manifest.tagName,
+            version: manifest.version.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")),
+            title: manifest.title,
+            notes: manifest.notes,
+            htmlURL: htmlURL,
+            dmgAsset: dmgAsset,
+            deltaAsset: deltaAsset
+        )
+    }
+
+    private nonisolated static func fetchFromPublicGitHubAPI() async throws -> GitHubReleaseInfo {
+        var request = URLRequest(url: fallbackAPIURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
 
-        let token = readGitHubToken()
-        if let token {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw UpdaterError.invalidResponse
         }
-        switch http.statusCode {
-        case 200:
-            break
-        case 401, 403, 404:
-            if token == nil {
-                throw UpdaterError.privateRepoTokenRequired
-            } else {
-                throw UpdaterError.githubAuthFailed(http.statusCode)
-            }
-        default:
+        guard http.statusCode == 200 else {
             throw UpdaterError.httpStatus(http.statusCode)
         }
 
         let decoded = try JSONDecoder().decode(GHReleaseDTO.self, from: data)
         let body = decoded.body ?? ""
         guard let dmgRaw = decoded.assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") }),
-              let dmgAPIURL = URL(string: dmgRaw.url),
-              let dmgBrowserURL = URL(string: dmgRaw.browserDownloadURL),
+              let dmgURL = URL(string: dmgRaw.browserDownloadURL),
+              isAllowedHTTPSURL(dmgURL),
               let htmlURL = URL(string: decoded.htmlURL)
         else {
             throw UpdaterError.noDMGAssetFound
@@ -437,8 +466,7 @@ final class UpdaterController {
 
         let dmgAsset = ReleaseAssetInfo(
             name: dmgRaw.name,
-            apiURL: dmgAPIURL,
-            browserURL: dmgBrowserURL,
+            downloadURL: dmgURL,
             sizeBytes: dmgRaw.size,
             expectedSHA256: extractSHA256(for: dmgRaw.name, from: body, allowFallbackSingleHash: true)
         )
@@ -448,12 +476,11 @@ final class UpdaterController {
             let lower = $0.name.lowercased()
             return lower.contains("delta") && lower.hasSuffix(".tar.gz")
         }),
-           let deltaAPIURL = URL(string: deltaRaw.url),
-           let deltaBrowserURL = URL(string: deltaRaw.browserDownloadURL) {
+           let deltaURL = URL(string: deltaRaw.browserDownloadURL),
+           isAllowedHTTPSURL(deltaURL) {
             deltaAsset = ReleaseAssetInfo(
                 name: deltaRaw.name,
-                apiURL: deltaAPIURL,
-                browserURL: deltaBrowserURL,
+                downloadURL: deltaURL,
                 sizeBytes: deltaRaw.size,
                 expectedSHA256: extractSHA256(for: deltaRaw.name, from: body, allowFallbackSingleHash: false)
             )
@@ -471,22 +498,27 @@ final class UpdaterController {
         )
     }
 
+    private nonisolated static func isAllowedHTTPSURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased()
+        else { return false }
+        return host == "github.com"
+            || host == "api.github.com"
+            || host == "raw.githubusercontent.com"
+            || host.hasSuffix(".githubusercontent.com")
+    }
+
     private nonisolated static func downloadAsset(
         _ asset: ReleaseAssetInfo,
-        token: String?,
         fileExtension: String,
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> URL {
-        // Private GitHub repos require `GET <asset.url>` with `Accept: application/octet-stream` and Bearer auth.
-        // Uses `URLSession.downloadTask(with:)` (NOT async `download(for:)`) because Foundation only fires
-        // `URLSessionDownloadDelegate.didWriteData` continuously on delegate-backed download tasks!
-        let url = (token != nil) ? asset.apiURL : asset.browserURL
-        var request = URLRequest(url: url)
-        request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
-        if let token {
-            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard isAllowedHTTPSURL(asset.downloadURL) else {
+            throw UpdaterError.untrustedDownloadHost
         }
+
+        var request = URLRequest(url: asset.downloadURL)
+        request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
 
         let destURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("GlanceUpdate-\(UUID().uuidString).\(fileExtension)")
@@ -500,7 +532,7 @@ final class UpdaterController {
         return try await worker.run(request: request)
     }
 
-    /// Extracts a ~3-4 MB delta `.tar.gz` and locally clones unchanged static Core ML models and MP4 videos
+    /// Extracts a ~6.4 MB delta `.tar.gz` and locally clones unchanged static Core ML models and MP4 videos
     /// from the currently installed app bundle using APFS copy-on-write (`cp -cR`).
     private nonisolated static func assembleDeltaApp(
         from archiveURL: URL,
@@ -528,7 +560,6 @@ final class UpdaterController {
                 let isStaticAsset = item.hasSuffix(".mlmodelc") || item.hasSuffix(".mp4")
                 guard isStaticAsset else { continue }
                 let dstItem = dstResources.appendingPathComponent(item)
-                // Never overwrite a model/video if the delta archive intentionally shipped an updated one.
                 guard !fm.fileExists(atPath: dstItem.path) else { continue }
                 let srcItem = srcResources.appendingPathComponent(item)
                 let (cloneStatus, _, _) = runProcess("/bin/cp", arguments: ["-cR", srcItem.path, dstItem.path])
@@ -542,7 +573,6 @@ final class UpdaterController {
             }
         }
 
-        // Ensure staged files carry no stale immutable flags before codesign verification or swap.
         _ = runProcess("/usr/bin/chflags", arguments: ["-R", "nouchg", stagingURL.path])
         return stagingURL
     }
@@ -738,7 +768,6 @@ final class UpdaterController {
         }
     }
 
-    /// Relaunches the newly replaced app as the current logged-in user (never as root) once the old process exits.
     private nonisolated static func spawnUserRelaunch(targetApp: URL) {
         let pid = String(ProcessInfo.processInfo.processIdentifier)
         let script = """
@@ -821,15 +850,32 @@ final class UpdaterController {
 
 // MARK: - Helpers & Models
 
+private nonisolated struct UpdateManifestDTO: Decodable, Sendable {
+    struct Asset: Decodable, Sendable {
+        let name: String
+        let downloadURL: String
+        let sizeBytes: Int64
+        let sha256: String
+    }
+
+    let tagName: String
+    let version: String
+    let title: String
+    let notes: String
+    let htmlURL: String
+    let dmg: Asset
+    let delta: Asset?
+    let backupManifestURL: String?
+}
+
 private nonisolated struct GHReleaseDTO: Decodable, Sendable {
     struct Asset: Decodable, Sendable {
         let name: String
-        let url: String
         let browserDownloadURL: String
         let size: Int64
 
         enum CodingKeys: String, CodingKey {
-            case name, url, size
+            case name, size
             case browserDownloadURL = "browser_download_url"
         }
     }
@@ -847,8 +893,8 @@ private nonisolated struct GHReleaseDTO: Decodable, Sendable {
     }
 }
 
-/// Delegate-backed `URLSessionDownloadTask` runner that delivers genuine real-time `didWriteData`
-/// progress callbacks (~16 fps) and safely strips GitHub `Authorization` on cross-host asset redirects.
+/// Delegate-backed `URLSessionDownloadTask` runner delivering real-time `didWriteData`
+/// progress callbacks (~16 fps) with strict HTTPS redirect validation.
 private nonisolated final class AssetDownloadWorker: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let expectedBytes: Int64
     private let destinationURL: URL
@@ -903,22 +949,6 @@ private nonisolated final class AssetDownloadWorker: NSObject, URLSessionDownloa
         lock.unlock()
         sess?.finishTasksAndInvalidate()
         cont?.resume(with: result)
-    }
-
-    /// Strip GitHub `Authorization` header when redirected to cross-host pre-signed S3/Azure asset storage.
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        var redirected = request
-        if request.url?.host != task.originalRequest?.url?.host {
-            redirected.setValue(nil, forHTTPHeaderField: "Authorization")
-            redirected.setValue(nil, forHTTPHeaderField: "Accept")
-        }
-        completionHandler(redirected)
     }
 
     func urlSession(
@@ -995,17 +1025,15 @@ private nonisolated final class AssetDownloadWorker: NSObject, URLSessionDownloa
 
 enum UpdaterError: LocalizedError {
     case invalidResponse
-    case privateRepoTokenRequired
-    case githubAuthFailed(Int)
     case httpStatus(Int)
     case noDMGAssetFound
+    case untrustedDownloadHost
     case downloadFailed(Int)
     case checksumMismatch
     case dmgMountFailed(String)
     case appNotFoundInDMG
     case signatureVerificationFailed(String)
     case untrustedDeveloperSignature
-    case installLocationNotWritable(String)
     case copyFailed(String)
     case adminAuthCancelled
     case elevatedInstallFailed(String)
@@ -1014,14 +1042,12 @@ enum UpdaterError: LocalizedError {
         switch self {
         case .invalidResponse:
             return "Invalid response from GitHub."
-        case .privateRepoTokenRequired:
-            return "Add a read-only GitHub token below to check updates from your private repo."
-        case .githubAuthFailed(let code):
-            return "GitHub token rejected (HTTP \(code)). Check that it has Contents read access."
         case .httpStatus(let code):
-            return "GitHub returned HTTP \(code)."
+            return "GitHub returned HTTP \(code). Try again in a moment."
         case .noDMGAssetFound:
             return "Latest release does not contain a .dmg installer."
+        case .untrustedDownloadHost:
+            return "Update blocked: download host is not an official GitHub domain."
         case .downloadFailed(let code):
             return "Download failed (HTTP \(code))."
         case .checksumMismatch:
@@ -1034,8 +1060,6 @@ enum UpdaterError: LocalizedError {
             return "Downloaded app failed Apple code signature verification."
         case .untrustedDeveloperSignature:
             return "Update rejected: developer Team ID does not match Glance Enhanced."
-        case .installLocationNotWritable(let dir):
-            return "Cannot write to \(dir). Move Glance to /Applications first."
         case .copyFailed(let msg):
             return "Failed to stage update: \(msg)"
         case .adminAuthCancelled:

@@ -20,8 +20,6 @@ struct AboutSettingsPage: View {
 
     /// Set once "Clear" has been held down — the popup is the second, final ask.
     @State private var isConfirmingClear = false
-    @State private var isEditingToken = false
-    @State private var tokenDraft = ""
 
     private var versionString: String {
         let info = Bundle.main.infoDictionary
@@ -77,10 +75,6 @@ struct AboutSettingsPage: View {
             SettingsRowContent(title: "Automatically check for updates") {
                 GlanceToggle(isOn: $updater.automaticallyChecksForUpdates)
             }
-
-            SettingsGroupDivider()
-
-            tokenConfigRow
 
             SettingsGroupDivider()
 
@@ -150,7 +144,7 @@ struct AboutSettingsPage: View {
     private var updateRowSubtitle: String? {
         switch updater.phase {
         case .idle:
-            return "Source: github.com/\(UpdaterController.repoOwner)/\(UpdaterController.repoName)"
+            return "Locked to official signed channel · github.com/\(UpdaterController.repoOwner)/\(UpdaterController.repoName)"
         case .checking:
             return "Contacting GitHub Releases API…"
         case .upToDate(let date):
@@ -232,73 +226,6 @@ struct AboutSettingsPage: View {
             .buttonStyle(.plain)
             .disabled(!updater.canCheckForUpdates)
         }
-    }
-
-    private var tokenConfigRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Private Repo Token")
-                        .font(SettingsMetrics.rowFont)
-                        .foregroundStyle(SettingsMetrics.textPrimary)
-                    Text(updater.hasSavedToken ? "Saved securely in macOS Keychain" : "Optional — needed for private GitHub repo updates")
-                        .font(.system(size: 11))
-                        .foregroundStyle(updater.hasSavedToken ? SettingsMetrics.textPrimary.opacity(0.70) : SettingsMetrics.textSecondary)
-                }
-                Spacer()
-                if updater.hasSavedToken && !isEditingToken {
-                    Button {
-                        updater.removeGitHubToken()
-                    } label: {
-                        Text("Remove")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(SettingsMetrics.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(SettingsMetrics.rowColor))
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button {
-                    isEditingToken.toggle()
-                    tokenDraft = ""
-                } label: {
-                    Text(isEditingToken ? "Close" : (updater.hasSavedToken ? "Update" : "Set Token"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(SettingsMetrics.textPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(SettingsMetrics.rowColor))
-                        .overlay(Capsule().strokeBorder(SettingsMetrics.rowBorder, lineWidth: SettingsMetrics.rowBorderWidth))
-                }
-                .buttonStyle(.plain)
-            }
-
-            if isEditingToken {
-                HStack(spacing: 8) {
-                    SecureField("github_pat_… (Contents: Read-only)", text: $tokenDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                    Button {
-                        if updater.saveGitHubToken(tokenDraft) {
-                            tokenDraft = ""
-                            isEditingToken = false
-                        }
-                    } label: {
-                        Text("Save")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(GlanceTheme.accent))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
-        .padding(.horizontal, SettingsMetrics.rowHorizontalInset)
-        .padding(.vertical, 10)
     }
 
     private var creditsSection: some View {
