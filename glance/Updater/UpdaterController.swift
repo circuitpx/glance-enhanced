@@ -11,6 +11,7 @@
 
 import AppKit
 import CryptoKit
+import Darwin
 import Foundation
 import Observation
 import os
@@ -258,29 +259,56 @@ final class UpdaterController {
                 try Self.verifyAppCodeSignature(at: mountedApp)
             }.value
 
-            // 4. Stage verified copy next to currently installed app bundle.
+            // 4. Stage verified copy in temp directory (always writable even when `/Applications/glance.app`
+            //    is protected with `root:wheel` + `uchg` immutable flags).
             phase = .installing
             let currentAppURL = Bundle.main.bundleURL
-            let installDir = currentAppURL.deletingLastPathComponent()
-            guard FileManager.default.isWritableFile(atPath: installDir.path) else {
-                throw UpdaterError.installLocationNotWritable(installDir.path)
-            }
-
-            let stagingURL = installDir.appendingPathComponent(".GlanceUpdateStaging-\(UUID().uuidString).app")
+            let stagingURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("GlanceUpdateStaging-\(UUID().uuidString).app")
+            try? FileManager.default.removeItem(at: stagingURL)
             try await Task.detached(priority: .userInitiated) {
                 try Self.copyAppBundle(from: mountedApp, to: stagingURL)
             }.value
 
-            // Unmount & clean temp DMG before handoff.
+            // Unmount & clean temp DMG before swap.
             Self.detachDMG(at: mountPoint)
             mountedVolume = nil
             try? FileManager.default.removeItem(at: dmgURL)
             downloadedDMG = nil
 
-            // 5. Authorize clean exit (no Touch ID Quit loop, no KeepAliveWatchdog fight) and swap + relaunch.
-            SettingsAuthLock.shared.authorizeQuit()
-            Self.spawnAtomicSwapAndRelaunch(stagingApp: stagingURL, targetApp: currentAppURL)
-            NSApp.terminate(nil)
+            // 5. Check whether the installed app has `sudo` uninstall protection (`root:wheel` / `uchg`)
+            //    or sits in a non-writable directory.
+            let protection = Self.inspectInstallProtection(for: currentAppURL)
+            if protection.requiresElevation {
+                // Perform elevated unlock -> atomic swap -> re-apply root:wheel/uchg lock synchronously BEFORE
+                // terminating so Admin Cancel keeps Glance running cleanly, and relaunch happens as the normal user.
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try Self.performElevatedSwap(
+                            stagingApp: stagingURL,
+                            targetApp: currentAppURL,
+                            preserveRootOwner: protection.isRootOwned,
+                            preserveImmutableFlag: protection.isImmutable
+                        )
+                    }.value
+                } catch UpdaterError.adminAuthCancelled {
+                    try? FileManager.default.removeItem(at: stagingURL)
+                    phase = .updateAvailable(release)
+                    return
+                } catch {
+                    try? FileManager.default.removeItem(at: stagingURL)
+                    throw error
+                }
+
+                SettingsAuthLock.shared.authorizeQuit()
+                Self.spawnUserRelaunch(targetApp: currentAppURL)
+                NSApp.terminate(nil)
+            } else {
+                // Unprotected user-owned app: authorize clean exit and swap + relaunch with zero admin prompt.
+                SettingsAuthLock.shared.authorizeQuit()
+                Self.spawnAtomicSwapAndRelaunch(stagingApp: stagingURL, targetApp: currentAppURL)
+                NSApp.terminate(nil)
+            }
         } catch {
             guard !Task.isCancelled else { return }
             phase = .error(error.localizedDescription)
@@ -456,6 +484,118 @@ final class UpdaterController {
         }
     }
 
+    private nonisolated struct InstallProtection: Sendable {
+        let isRootOwned: Bool
+        let isImmutable: Bool
+        let parentWritable: Bool
+
+        var requiresElevation: Bool {
+            isRootOwned || isImmutable || !parentWritable
+        }
+    }
+
+    private nonisolated static func inspectInstallProtection(for appURL: URL) -> InstallProtection {
+        var st = stat()
+        let statOK = stat(appURL.path, &st) == 0
+        let isRootOwned = statOK && (st.st_uid == 0)
+        let isImmutable = statOK && ((st.st_flags & UInt32(UF_IMMUTABLE | SF_IMMUTABLE)) != 0)
+        let parentWritable = FileManager.default.isWritableFile(atPath: appURL.deletingLastPathComponent().path)
+        return InstallProtection(
+            isRootOwned: isRootOwned,
+            isImmutable: isImmutable,
+            parentWritable: parentWritable
+        )
+    }
+
+    private nonisolated static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Runs an administrator-authenticated swap via macOS's native authorization sheet when the installed app
+    /// is protected by `root:wheel` ownership and/or `chflags uchg`. Automatically re-applies both protections
+    /// to the updated bundle so uninstall prevention stays active after every update.
+    private nonisolated static func performElevatedSwap(
+        stagingApp: URL,
+        targetApp: URL,
+        preserveRootOwner: Bool,
+        preserveImmutableFlag: Bool
+    ) throws {
+        let backupApp = targetApp.deletingLastPathComponent()
+            .appendingPathComponent(".GlanceUpdateBackup-\(UUID().uuidString).app")
+
+        let qStaging = shellQuote(stagingApp.path)
+        let qTarget = shellQuote(targetApp.path)
+        let qBackup = shellQuote(backupApp.path)
+
+        var relockSteps: [String] = []
+        if preserveRootOwner {
+            relockSteps.append("/usr/sbin/chown -R root:wheel \(qTarget)")
+        }
+        if preserveImmutableFlag {
+            relockSteps.append("/usr/bin/chflags -R uchg \(qTarget)")
+        }
+        let relockCmd = relockSteps.isEmpty ? ":" : relockSteps.joined(separator: " && ")
+
+        let shellCmd = """
+        /usr/bin/chflags -R nouchg \(qTarget) 2>/dev/null || true; \
+        /bin/mv \(qTarget) \(qBackup) && \
+        if /usr/bin/ditto \(qStaging) \(qTarget); then \
+            /bin/rm -rf \(qBackup) \(qStaging); \
+            /usr/bin/xattr -dr com.apple.quarantine \(qTarget) 2>/dev/null || true; \
+            \(relockCmd); \
+        else \
+            /bin/mv \(qBackup) \(qTarget); \
+            \(relockCmd); \
+            exit 1; \
+        fi
+        """
+
+        let escapedForAppleScript = shellCmd
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let appleScript = "do shell script \"\(escapedForAppleScript)\" with administrator privileges with prompt \"Glance Enhanced needs administrator permission to update your uninstall-protected app.\""
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-"]
+        let inPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardInput = inPipe
+        process.standardOutput = Pipe()
+        process.standardError = errPipe
+
+        try process.run()
+        if let scriptData = appleScript.data(using: .utf8) {
+            inPipe.fileHandleForWriting.write(scriptData)
+        }
+        try? inPipe.fileHandleForWriting.close()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        guard process.terminationStatus == 0 else {
+            let errText = String(data: errData, encoding: .utf8) ?? ""
+            if errText.contains("-128") || errText.lowercased().contains("user canceled") {
+                throw UpdaterError.adminAuthCancelled
+            }
+            throw UpdaterError.elevatedInstallFailed(errText.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    /// Relaunches the newly replaced app as the current logged-in user (never as root) once the old process exits.
+    private nonisolated static func spawnUserRelaunch(targetApp: URL) {
+        let pid = String(ProcessInfo.processInfo.processIdentifier)
+        let script = """
+        PID="$1"
+        TARGET="$2"
+        while /bin/kill -0 "$PID" 2>/dev/null; do /bin/sleep 0.1; done
+        /usr/bin/open "$TARGET"
+        """
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", script, "--", pid, targetApp.path]
+        try? proc.run()
+    }
+
     private nonisolated static func spawnAtomicSwapAndRelaunch(stagingApp: URL, targetApp: URL) {
         let pid = String(ProcessInfo.processInfo.processIdentifier)
         let backupApp = targetApp.deletingLastPathComponent()
@@ -468,8 +608,8 @@ final class UpdaterController {
         BACKUP="$4"
         while /bin/kill -0 "$PID" 2>/dev/null; do /bin/sleep 0.1; done
         /bin/mv "$TARGET" "$BACKUP" || exit 1
-        if /bin/mv "$STAGING" "$TARGET"; then
-            /bin/rm -rf "$BACKUP"
+        if /usr/bin/ditto "$STAGING" "$TARGET"; then
+            /bin/rm -rf "$BACKUP" "$STAGING"
             /usr/bin/xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
             /usr/bin/open "$TARGET"
         else
@@ -589,6 +729,8 @@ enum UpdaterError: LocalizedError {
     case untrustedDeveloperSignature
     case installLocationNotWritable(String)
     case copyFailed(String)
+    case adminAuthCancelled
+    case elevatedInstallFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -618,6 +760,10 @@ enum UpdaterError: LocalizedError {
             return "Cannot write to \(dir). Move Glance to /Applications first."
         case .copyFailed(let msg):
             return "Failed to stage update: \(msg)"
+        case .adminAuthCancelled:
+            return "Administrator authentication was cancelled."
+        case .elevatedInstallFailed(let msg):
+            return msg.isEmpty ? "Administrator update failed." : "Administrator update failed: \(msg)"
         }
     }
 }
