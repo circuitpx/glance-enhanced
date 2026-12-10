@@ -14,12 +14,13 @@
   </p>
 
   <p>
+    <a href="https://circuitpx.github.io/glance-enhanced/"><b>Website</b></a> ·
     <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><b>Download v1.21.1</b></a> ·
     <a href="#-interface-showcase"><b>Screenshots</b></a> ·
     <a href="#-installation-guide-easy-step-by-step"><b>Install Guide</b></a> ·
     <a href="#-facial-scan-speed--benchmarks"><b>Benchmarks</b></a> ·
-    <a href="#%EF%B8%8F-how-to-fully-uninstall"><b>Uninstall Guide</b></a> ·
-    <a href="#-credits--acknowledgments"><b>Credits</b></a>
+    <a href="#-frequently-asked-questions"><b>FAQ</b></a> ·
+    <a href="#%EF%B8%8F-how-to-fully-uninstall"><b>Uninstall</b></a>
   </p>
 </div>
 
@@ -198,6 +199,25 @@ flowchart LR
 - **v1.18 – v1.21.1:** Removed all third-party dependencies (replaced Sparkle with a native locked GitHub Releases updater), added `root:wheel`/`uchg` uninstall-lock elevation + auto re-lock, ~6.4 MB Smart Delta updates with real-time 16 fps progress bar, simplified built-in-camera-only UI, zero-token public manifest release channel, and Touch ID / Mac password gate directly on **Clear all data**.
 
 </details>
+
+---
+
+## ❓ Frequently Asked Questions
+
+### Can I get Face ID / Face Unlock on a MacBook?
+Yes! While MacBooks don't have Apple's infrared TrueDepth sensor, **Glance Enhanced** uses your built-in MacBook webcam with on-device **Core ML ArcFace (512-D)** recognition and **dual neural anti-spoofing** to unlock macOS 15+ in **~0.35 seconds** directly from the notch.
+
+### Does Glance Enhanced work with glasses, tilted angles, and in the dark?
+Yes. Glance Enhanced includes **adaptive rolling template learning** (works smoothly with and without glasses), **roll-invariant alignment** (works even when your head is tilted or viewing off-angle up to 34°), and a **Metal GPU Rim Light** that lights the screen edge automatically whenever ambient light drops below 40%.
+
+### Can I lock individual Mac apps like WhatsApp, Notes, or Terminal with Face ID?
+Yes. Glance Enhanced includes a built-in **Dynamic Island App Lock** that suppresses locked apps before their first window paints, scans your live face from the notch (or falls back to Touch ID), and automatically re-locks background-staying apps like WhatsApp or Messages when their main window closes via native C11 `AXObserver`.
+
+### Does Glance Enhanced block photos, closed eyes, or someone looking away?
+Yes. It runs two Core ML anti-spoof neural models (`AntiSpoofV1SE` + `AntiSpoofV2`), screen-glare & bezel detection, a **closed-eye detector** (so your Mac won't unlock while sleeping), and a **looking-at-screen attention gate** — plus **Walk-Away Auto-Lock** that locks your Mac immediately if someone covers the webcam or takes over your screen.
+
+### Is Glance Enhanced free, private, and safe from malware?
+Yes — 100% free, MIT-licensed, open-source, and built with **zero third-party dependencies**. No camera frames, face embeddings, passwords, or logs ever leave your Mac.
 
 ---
 
