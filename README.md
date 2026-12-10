@@ -16,9 +16,9 @@
   <p>
     <a href="https://github.com/circuitpx/glance-enhanced/releases/latest"><b>Download v1.21</b></a> ·
     <a href="#-interface-showcase"><b>Screenshots</b></a> ·
-    <a href="#-facial-scan-speed--benchmarks"><b>Speed Benchmarks</b></a> ·
-    <a href="#-original-glance-vs-glance-enhanced"><b>What's Improved</b></a> ·
-    <a href="#%EF%B8%8F-architecture"><b>Architecture</b></a> ·
+    <a href="#-facial-scan-speed--benchmarks"><b>Benchmarks</b></a> ·
+    <a href="#-installation-guide-easy-step-by-step"><b>Install Guide</b></a> ·
+    <a href="#%EF%B8%8F-how-to-fully-uninstall"><b>Uninstall Guide</b></a> ·
     <a href="#-credits--acknowledgments"><b>Credits</b></a>
   </p>
 </div>
@@ -158,20 +158,90 @@ flowchart LR
 
 ---
 
-## 📦 Installation
+## 📦 Installation Guide (Easy Step-by-Step)
 
 ### Requirements
 - **macOS 15 Sequoia** or later
 - **Apple Silicon Mac** (M1 / M2 / M3 / M4 / M5)
 
-### Quick Install
+> [!IMPORTANT]
+> **Why does macOS show a warning when opening Glance Enhanced?**
+> Glance Enhanced is a free, open-source project and is **not submitted to Apple's paid notarization service**. Because of that, macOS Gatekeeper will pop up a message like *"Apple could not verify glance"* or *"glance is damaged and can't be opened"* the very first time you open it. This is normal for independent Mac apps — follow either simple option below (takes 15 seconds) and you'll never see the warning again!
+
+### Step 1 — Download & Move to Applications
 1. Download **`Glance-1.21-FastUnlock.dmg`** from the [**Latest Release**](https://github.com/circuitpx/glance-enhanced/releases/latest).
-2. Open the `.dmg` and drag **Glance** into `/Applications`.
-3. Launch **Glance** and follow the on-screen onboarding (grant **Camera** and **Accessibility**; **Location** is optional for Trusted Places).
-4. Future updates install automatically in ~2 seconds via **Settings → About** (~6.4 MB Smart Delta, zero setup required).
+2. Double-click the downloaded `.dmg` file.
+3. Drag **glance** into the **Applications** folder shortcut.
+
+### Step 2 — Allow macOS to Open It (Pick Either Method)
+
+#### Method A — Using System Settings *(No Terminal Needed)*
+1. Open your **Applications** folder and double-click **glance** once.
+2. When Apple's warning popup appears, click **Done** (or **Cancel** — do **not** click *Move to Trash*).
+3. Open **System Settings** → **Privacy & Security**.
+4. Scroll down to the **Security** section — you will see: *"glance was blocked to protect your Mac."*
+5. Click **Open Anyway**, enter your Mac password or use Touch ID, and click **Open**!
+
+#### Method B — 1-Line Terminal Fix *(Fastest — Use This If macOS Says "App Is Damaged")*
+1. Open the **Terminal** app *(press `Cmd + Space`, type `Terminal`, and hit Enter)*.
+2. Copy and paste this single line and press **Enter**:
+   ```bash
+   xattr -cr /Applications/glance.app
+   ```
+   *(What this does: removes Apple's "downloaded from the internet" quarantine tag from Glance so macOS lets it open cleanly. It does not change any macOS system settings.)*
+3. Now double-click **glance** in your **Applications** folder — it opens right away!
+
+### Step 3 — First-Time Setup
+1. Follow the quick on-screen onboarding to scan your face and save your Mac password (encrypted with Touch ID).
+2. Grant **Camera** and **Accessibility** permissions when prompted (**Location** is optional for Trusted Places).
+3. Future updates install automatically in ~2 seconds from **Settings → About** (~6.4 MB Smart Delta, zero setup required).
 
 > [!NOTE]
 > **Security Transparency:** MacBook webcams are 2D RGB sensors without Apple's infrared 3D TrueDepth hardware. While Glance Enhanced layers dual neural anti-spoofing, screen-glare/sheen analysis, closed-eye/attention gates, and hardware-level memory & tamper hardening, no RGB webcam can match dedicated IR depth sensors against high-resolution video replay attacks.
+
+---
+
+## 🗑️ How to Fully Uninstall
+
+You can remove Glance Enhanced and every single trace of its data completely in under 30 seconds.
+
+### Option 1 — Easy Uninstall *(Recommended for Most Users)*
+1. Click the **Glance icon** in your top Menu Bar → **Settings** (authenticate with Touch ID).
+2. Open the **About** tab at the bottom.
+3. Press and hold **"Clear all data"** until it confirms — this automatically deletes your face data, encrypted password, Keychain items, logs, and stops any background watchdog.
+4. Quit Glance from the top Menu Bar (**Quit**).
+5. Open **Applications** and drag **glance** to the **Trash** (then empty Trash).
+
+### Option 2 — Complete Clean Uninstall via Terminal *(Removes Everything in One Paste)*
+If you want to make 100% sure zero settings, encrypted logs, or background watchdog files are left behind, open **Terminal** (`Cmd + Space` → `Terminal`), paste this block, and press **Enter**:
+
+```bash
+# 1. Stop the optional Auto-Relaunch Watchdog (if you turned it on)
+launchctl bootout "gui/$(id -u)/com.jonathan.glance.watchdog" 2>/dev/null || true
+rm -f ~/Library/LaunchAgents/com.jonathan.glance.watchdog.plist
+
+# 2. Close Glance
+killall glance 2>/dev/null || true
+
+# 3. Delete the app from Applications
+rm -rf /Applications/glance.app
+
+# 4. Delete all encrypted face data, security logs, snapshots & preferences
+rm -rf ~/Library/Application\ Support/glance
+defaults delete com.jonathan.glance 2>/dev/null || true
+```
+
+<details>
+<summary><strong>Did you lock Glance against uninstall using <code>sudo chflags uchg</code>?</strong></summary>
+
+If you previously locked `/Applications/glance.app` with `sudo` so nobody could delete it, unlock and remove it with:
+```bash
+sudo chflags -R nouchg /Applications/glance.app && sudo rm -rf /Applications/glance.app
+```
+
+</details>
+
+*(Optional)* To also remove the macOS Keychain entry manually if you skipped **"Clear all data"**, open the **Keychain Access** app, search for `com.jonathan.glance`, and delete the matching entries.
 
 ---
 
