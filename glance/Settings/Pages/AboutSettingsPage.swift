@@ -173,14 +173,10 @@ struct AboutSettingsPage: View {
 
     private var updateRowSubtitleColor: Color {
         switch updater.phase {
-        case .updateAvailable:
-            return GlanceTheme.accent
-        case .upToDate:
-            return SettingsMetrics.qualityGoodColor
         case .error:
             return SettingsMetrics.qualityFairColor
         default:
-            return SettingsMetrics.textSecondary
+            return SettingsMetrics.textPrimary.opacity(0.70)
         }
     }
 
@@ -240,7 +236,7 @@ struct AboutSettingsPage: View {
                         .foregroundStyle(SettingsMetrics.textPrimary)
                     Text(updater.hasSavedToken ? "Saved securely in macOS Keychain" : "Optional — needed for private GitHub repo updates")
                         .font(.system(size: 11))
-                        .foregroundStyle(updater.hasSavedToken ? SettingsMetrics.qualityGoodColor : SettingsMetrics.textSecondary)
+                        .foregroundStyle(updater.hasSavedToken ? SettingsMetrics.textPrimary.opacity(0.70) : SettingsMetrics.textSecondary)
                 }
                 Spacer()
                 if updater.hasSavedToken && !isEditingToken {
