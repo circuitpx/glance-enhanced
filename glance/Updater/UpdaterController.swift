@@ -39,7 +39,7 @@ enum UpdatePhase: Equatable {
     case checking
     case upToDate(lastChecked: Date)
     case updateAvailable(GitHubReleaseInfo)
-    case downloading(GitHubReleaseInfo, downloadedBytes: Int64, totalBytes: Int64)
+    case downloading(GitHubReleaseInfo, downloadedBytes: Int64, totalBytes: Int64, isDelta: Bool)
     case verifying(String)
     case installing
     case error(String)
@@ -135,7 +135,7 @@ final class UpdaterController {
     func cancelActiveOperation() {
         activeTask?.cancel()
         activeTask = nil
-        if case .downloading(let release, _, _) = phase {
+        if case .downloading(let release, _, _, _) = phase {
             phase = .updateAvailable(release)
         } else if case .checking = phase {
             phase = .idle
@@ -296,11 +296,11 @@ final class UpdaterController {
         token: String?,
         installedAppURL: URL
     ) async throws -> URL {
-        phase = .downloading(release, downloadedBytes: 0, totalBytes: delta.sizeBytes)
+        phase = .downloading(release, downloadedBytes: 0, totalBytes: delta.sizeBytes, isDelta: true)
         let archiveURL = try await Self.downloadAsset(delta, token: token, fileExtension: "tar.gz") { [weak self] written, total in
             Task { @MainActor [weak self] in
                 guard let self, case .downloading = self.phase else { return }
-                self.phase = .downloading(release, downloadedBytes: written, totalBytes: total)
+                self.phase = .downloading(release, downloadedBytes: written, totalBytes: total, isDelta: true)
             }
         }
         defer { try? FileManager.default.removeItem(at: archiveURL) }
@@ -339,7 +339,7 @@ final class UpdaterController {
         release: GitHubReleaseInfo,
         token: String?
     ) async throws -> URL {
-        phase = .downloading(release, downloadedBytes: 0, totalBytes: dmgAsset.sizeBytes)
+        phase = .downloading(release, downloadedBytes: 0, totalBytes: dmgAsset.sizeBytes, isDelta: false)
         var downloadedDMG: URL?
         var mountedVolume: URL?
 
@@ -355,7 +355,7 @@ final class UpdaterController {
         let dmgURL = try await Self.downloadAsset(dmgAsset, token: token, fileExtension: "dmg") { [weak self] written, total in
             Task { @MainActor [weak self] in
                 guard let self, case .downloading = self.phase else { return }
-                self.phase = .downloading(release, downloadedBytes: written, totalBytes: total)
+                self.phase = .downloading(release, downloadedBytes: written, totalBytes: total, isDelta: false)
             }
         }
         downloadedDMG = dmgURL
@@ -478,8 +478,8 @@ final class UpdaterController {
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> URL {
         // Private GitHub repos require `GET <asset.url>` with `Accept: application/octet-stream` and Bearer auth.
-        // The task delegate strips Authorization cleanly on cross-host 302 redirect to S3 pre-signed download URLs
-        // AND streams live byte-level progress updates to the UI.
+        // Uses `URLSession.downloadTask(with:)` (NOT async `download(for:)`) because Foundation only fires
+        // `URLSessionDownloadDelegate.didWriteData` continuously on delegate-backed download tasks!
         let url = (token != nil) ? asset.apiURL : asset.browserURL
         var request = URLRequest(url: url)
         request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
@@ -488,21 +488,16 @@ final class UpdaterController {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
-        let delegate = DownloadProgressDelegate(expectedBytes: asset.sizeBytes, onProgress: onProgress)
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.finishTasksAndInvalidate() }
-
-        let (tempURL, response) = try await session.download(for: request, delegate: delegate)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
-            throw UpdaterError.downloadFailed(code)
-        }
-
         let destURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("GlanceUpdate-\(UUID().uuidString).\(fileExtension)")
         try? FileManager.default.removeItem(at: destURL)
-        try FileManager.default.moveItem(at: tempURL, to: destURL)
-        return destURL
+
+        let worker = AssetDownloadWorker(
+            expectedBytes: asset.sizeBytes,
+            destinationURL: destURL,
+            onProgress: onProgress
+        )
+        return try await worker.run(request: request)
     }
 
     /// Extracts a ~3-4 MB delta `.tar.gz` and locally clones unchanged static Core ML models and MP4 videos
@@ -852,15 +847,62 @@ private nonisolated struct GHReleaseDTO: Decodable, Sendable {
     }
 }
 
-private nonisolated final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+/// Delegate-backed `URLSessionDownloadTask` runner that delivers genuine real-time `didWriteData`
+/// progress callbacks (~16 fps) and safely strips GitHub `Authorization` on cross-host asset redirects.
+private nonisolated final class AssetDownloadWorker: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let expectedBytes: Int64
+    private let destinationURL: URL
     private let onProgress: @Sendable (Int64, Int64) -> Void
-    private let lock = NSLock()
-    private var lastReportedBytes: Int64 = 0
 
-    init(expectedBytes: Int64, onProgress: @escaping @Sendable (Int64, Int64) -> Void) {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var downloadTask: URLSessionDownloadTask?
+    private var session: URLSession?
+    private var movedFile = false
+    private var moveError: Error?
+    private var lastReportTime: TimeInterval = 0
+
+    init(
+        expectedBytes: Int64,
+        destinationURL: URL,
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
+    ) {
         self.expectedBytes = expectedBytes
+        self.destinationURL = destinationURL
         self.onProgress = onProgress
+    }
+
+    func run(request: URLRequest) async throws -> URL {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                let cfg = URLSessionConfiguration.ephemeral
+                let sess = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+                let task = sess.downloadTask(with: request)
+                lock.lock()
+                self.continuation = cont
+                self.session = sess
+                self.downloadTask = task
+                lock.unlock()
+                task.resume()
+            }
+        } onCancel: {
+            lock.lock()
+            let task = self.downloadTask
+            lock.unlock()
+            task?.cancel()
+        }
+    }
+
+    private func finish(with result: Result<URL, Error>) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        let sess = session
+        session = nil
+        downloadTask = nil
+        lock.unlock()
+        sess?.finishTasksAndInvalidate()
+        cont?.resume(with: result)
     }
 
     /// Strip GitHub `Authorization` header when redirected to cross-host pre-signed S3/Azure asset storage.
@@ -887,20 +929,68 @@ private nonisolated final class DownloadProgressDelegate: NSObject, URLSessionDo
         totalBytesExpectedToWrite: Int64
     ) {
         let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : expectedBytes
-        guard total > 0 else { return }
-        // Throttle UI updates to every ~256 KB (or completion) so MainActor stays silky smooth.
+        let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
-        let shouldReport = (totalBytesWritten - lastReportedBytes >= 262_144) || (totalBytesWritten >= total)
+        let shouldReport = (now - lastReportTime >= 0.06) || (total > 0 && totalBytesWritten >= total)
         if shouldReport {
-            lastReportedBytes = totalBytesWritten
+            lastReportTime = now
         }
         lock.unlock()
         if shouldReport {
-            onProgress(min(totalBytesWritten, total), total)
+            onProgress(totalBytesWritten, max(total, totalBytesWritten))
         }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            lock.lock()
+            self.moveError = UpdaterError.downloadFailed(http.statusCode)
+            lock.unlock()
+            return
+        }
+        do {
+            try? FileManager.default.removeItem(at: destinationURL)
+            try FileManager.default.moveItem(at: location, to: destinationURL)
+            lock.lock()
+            self.movedFile = true
+            lock.unlock()
+        } catch {
+            lock.lock()
+            self.moveError = error
+            lock.unlock()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            let nsErr = error as NSError
+            if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+                finish(with: .failure(CancellationError()))
+            } else {
+                finish(with: .failure(error))
+            }
+            return
+        }
+        lock.lock()
+        let ok = movedFile
+        let mErr = moveError
+        lock.unlock()
+        if let mErr {
+            finish(with: .failure(mErr))
+        } else if ok {
+            let total = task.countOfBytesExpectedToReceive > 0 ? task.countOfBytesExpectedToReceive : expectedBytes
+            let done = task.countOfBytesReceived > 0 ? task.countOfBytesReceived : total
+            onProgress(done, max(total, done))
+            finish(with: .success(destinationURL))
+        } else {
+            let code = (task.response as? HTTPURLResponse)?.statusCode ?? -1
+            finish(with: .failure(UpdaterError.downloadFailed(code)))
+        }
+    }
 }
 
 enum UpdaterError: LocalizedError {

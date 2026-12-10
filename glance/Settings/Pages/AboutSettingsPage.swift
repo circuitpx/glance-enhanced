@@ -112,10 +112,11 @@ struct AboutSettingsPage: View {
                 updateActionControl
             }
 
-            if case .downloading(_, let downloaded, let total) = updater.phase {
+            if case .downloading(_, let downloaded, let total, _) = updater.phase {
                 let ratio = total > 0 ? min(1.0, max(0.0, Double(downloaded) / Double(total))) : 0
                 ProgressView(value: ratio)
                     .tint(GlanceTheme.accent)
+                    .animation(.linear(duration: 0.08), value: ratio)
             } else if case .verifying = updater.phase {
                 ProgressView()
                     .controlSize(.small)
@@ -136,7 +137,7 @@ struct AboutSettingsPage: View {
             return "Checking GitHub Releases…"
         case .updateAvailable(let release):
             return "Update Available: v\(release.version)"
-        case .downloading(let release, let downloaded, let total):
+        case .downloading(let release, let downloaded, let total, _):
             let pct = total > 0 ? Int((Double(downloaded) / Double(total)) * 100.0) : 0
             return "Downloading v\(release.version) (\(pct)%)…"
         case .verifying(let step):
@@ -163,10 +164,11 @@ struct AboutSettingsPage: View {
             let mb = Double(release.dmgAsset.sizeBytes) / (1024 * 1024)
             let hashBadge = release.dmgAsset.expectedSHA256 != nil ? "SHA-256 + Apple signature verified" : "Apple signature verified"
             return String(format: "%.1f MB · %@", mb, hashBadge)
-        case .downloading(_, let downloaded, let total):
+        case .downloading(_, let downloaded, let total, let isDelta):
             let doneMB = Double(downloaded) / (1024 * 1024)
             let totalMB = Double(max(total, 1)) / (1024 * 1024)
-            return String(format: "%.1f MB of %.1f MB downloaded · SHA-256 & Apple signature verified next", doneMB, totalMB)
+            let kind = isDelta ? "Fast delta" : "Full installer"
+            return String(format: "%.1f MB of %.1f MB · %@", doneMB, totalMB, kind)
         case .verifying:
             return "Checking SHA-256 digest and Apple Developer Team ID."
         case .installing:
