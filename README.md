@@ -6,7 +6,7 @@
   <p>Enhanced Edition maintained by <strong>Circuit (<a href="https://github.com/circuit184">@circuit184</a>)</strong> · Built upon the original <a href="https://github.com/jonnyoo/glance">Glance</a> by <strong>Jonathan Zhou (<a href="https://github.com/jonnyoo">@jonnyoo</a>)</strong></p>
 
   <p>
-    <img alt="Release v1.17" src="https://img.shields.io/badge/Release-v1.17%20(Build%2019)-30D158?style=for-the-badge&logo=apple">
+    <img alt="Release v1.18" src="https://img.shields.io/badge/Release-v1.18%20(Build%2020)-30D158?style=for-the-badge&logo=apple">
     <img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B%20Sequoia-0A84FF?style=for-the-badge&logo=apple">
     <img alt="Apple Silicon" src="https://img.shields.io/badge/Apple%20Silicon-M--Series%20Native-BF5AF2?style=for-the-badge">
     <img alt="Stack" src="https://img.shields.io/badge/Swift%20%7C%20C11%20%7C%20Metal%20%7C%20vDSP-FF9F0A?style=for-the-badge">
@@ -153,6 +153,7 @@ flowchart LR
 - **v1.14 – v1.15:** Dynamic Island App Lock (`NotchShape`), zero-flash launch suppression, smooth multitasking & zero-window background relock.
 - **v1.16:** Native C11 secure memory & `AXObserver` core, Metal GPU luma compute shader, `Accelerate` (`vDSP`) SIMD vector math, and tilted/angled viewing fix.
 - **v1.17:** Complete 8-point security hardening audit — closed Cancel bypass, two-app switch bypass, lockout hover bypass, Keychain SHA-256 policy seal, Force Quit hiding while locked, Walk-Away smart occlusion + 2-strike rule, and bidirectional App Lock / Walk-Away camera sync.
+- **v1.18:** Removed all third-party dependencies (replaced Sparkle with a native zero-dependency GitHub Releases updater supporting private repos via Keychain token, SHA-256 + Apple `codesign` Team ID verification, and atomic self-updating).
 
 </details>
 
@@ -165,7 +166,7 @@ flowchart LR
 - **Apple Silicon Mac** (M1 / M2 / M3 / M4 / M5 recommended)
 
 ### Steps
-1. Download **`Glance-1.17-FastUnlock.dmg`** from the [Releases](https://github.com/circuit184/glance-enhanced/releases/latest) page.
+1. Download **`Glance-1.18-FastUnlock.dmg`** from the [Releases](https://github.com/circuit184/glance-enhanced/releases/latest) page.
 2. Open the `.dmg` and drag **Glance** into `/Applications`.
 3. Launch **Glance** and grant:
    - **Camera** — on-device face & anti-spoof scanning (frames stay in memory)

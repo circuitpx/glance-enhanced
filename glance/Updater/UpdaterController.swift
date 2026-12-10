@@ -2,95 +2,622 @@
 //  UpdaterController.swift
 //  glance
 //
-//  Thin wrapper around Sparkle's `SPUStandardUpdaterController`.
-//  Split into two types because Sparkle's `@objc` delegate protocols need an `NSObject` conformer, which doesn't mix with
-//  `@Observable`: `UpdaterController` is what the app touches; `UpdatePresentationDelegate` only relays Sparkle's show/hide callbacks.
+//  Zero-dependency native macOS updater powered directly by GitHub Releases
+//  (`circuit184/glance-enhanced`). Supports both private repos (via an optional
+//  read-only GitHub token stored in macOS Keychain) and public repos.
+//  Verifies SHA-256 checksum + Apple `codesign` signature & Team ID before
+//  atomically replacing the installed app bundle and relaunching.
 //
 
 import AppKit
+import CryptoKit
+import Foundation
 import Observation
-import Sparkle
+import os
+
+struct GitHubReleaseInfo: Equatable, Sendable {
+    let tagName: String
+    let version: String
+    let title: String
+    let notes: String
+    let htmlURL: URL
+    let dmgAssetName: String
+    let dmgAPIURL: URL
+    let dmgBrowserURL: URL
+    let dmgSizeBytes: Int64
+    let expectedSHA256: String?
+}
+
+enum UpdatePhase: Equatable {
+    case idle
+    case checking
+    case upToDate(lastChecked: Date)
+    case updateAvailable(GitHubReleaseInfo)
+    case downloading(GitHubReleaseInfo, progress: Double)
+    case verifying(String)
+    case installing
+    case error(String)
+}
 
 @Observable
 @MainActor
 final class UpdaterController {
-    private let controller: SPUStandardUpdaterController
-    private let presentationDelegate = UpdatePresentationDelegate()
+    nonisolated static let repoOwner = "circuit184"
+    nonisolated static let repoName = "glance-enhanced"
+    nonisolated static let releasesPageURL = URL(string: "https://github.com/circuit184/glance-enhanced/releases")!
+    nonisolated private static let expectedTeamID = "P9M4ZUY79Q"
+    nonisolated private static let expectedBundleID = "com.jonathan.glance"
+    nonisolated static let tokenKeychainAccount = "github-updater-token-v1"
+    private static let autoCheckKey = "GlanceUpdater.automaticallyChecksForUpdates"
+    private static let autoCheckInterval: TimeInterval = 24 * 60 * 60
 
-    /// Mirrors `SPUUpdater.canCheckForUpdates` (KVO-only on Sparkle's side, hence the manual observation below).
-    private(set) var canCheckForUpdates = false
-    private var canCheckForUpdatesObservation: NSKeyValueObservation?
+    private nonisolated static let log = Logger(subsystem: "com.jonathan.glance", category: "updater")
 
-    /// Forwards straight to Sparkle rather than keeping a second stored copy — Sparkle already persists this itself under the
-    /// same `UserDefaults` suite `GlanceSettings` uses.
+    private(set) var phase: UpdatePhase = .idle
+    private(set) var hasSavedToken: Bool = KeychainManager.exists(account: tokenKeychainAccount)
+
     var automaticallyChecksForUpdates: Bool {
-        get { controller.updater.automaticallyChecksForUpdates }
-        set { controller.updater.automaticallyChecksForUpdates = newValue }
+        didSet {
+            UserDefaults.standard.set(automaticallyChecksForUpdates, forKey: Self.autoCheckKey)
+            rescheduleAutomaticChecks()
+        }
     }
 
-    /// True while Sparkle is showing anything, so `AppDelegate.windowWillClose` doesn't drop the Dock icon to `.accessory` mid-update.
-    var isPresentingUpdateUI: Bool { presentationDelegate.isPresentingUpdateUI }
+    var canCheckForUpdates: Bool {
+        switch phase {
+        case .checking, .downloading, .verifying, .installing:
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// True while downloading, verifying, or installing an update so `AppDelegate` keeps the app
+    /// alive/authorized during the swap and relaunch.
+    var isPresentingUpdateUI: Bool {
+        switch phase {
+        case .downloading, .verifying, .installing:
+            return true
+        default:
+            return false
+        }
+    }
+
+    @ObservationIgnored private var periodicTimer: Timer?
+    @ObservationIgnored private var activeTask: Task<Void, Never>?
+    @ObservationIgnored private var hasStarted = false
 
     init() {
-        // `startingUpdater: false` — `start()` is called explicitly from `AppDelegate.applicationDidFinishLaunching` instead,
-        // matching how the rest of `AppEnvironment`'s controllers are wired.
-        controller = SPUStandardUpdaterController(
-            startingUpdater: false,
-            updaterDelegate: nil,
-            userDriverDelegate: presentationDelegate
-        )
+        self.automaticallyChecksForUpdates = UserDefaults.standard.bool(forKey: Self.autoCheckKey)
+    }
 
-        // Bridges KVO (not Observation-compatible) to the `@Observable` stored property SwiftUI tracks. Hopped through
-        // `Task { @MainActor in }` since the KVO closure itself carries no actor isolation the compiler can see.
-        canCheckForUpdatesObservation = controller.updater.observe(
-            \.canCheckForUpdates, options: [.initial, .new]
-        ) { updater, _ in
-            // `[weak self]` captured on the Task's closure, not the outer KVO one — Swift 6 flags the latter as unsafe.
-            let value = updater.canCheckForUpdates
-            Task { @MainActor [weak self] in
-                self?.canCheckForUpdates = value
+    deinit {
+        periodicTimer?.invalidate()
+        activeTask?.cancel()
+    }
+
+    func start() {
+        guard !hasStarted else { return }
+        hasStarted = true
+        rescheduleAutomaticChecks()
+        if automaticallyChecksForUpdates {
+            // Gentle delayed background check so launch stays instant.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                guard let self, self.automaticallyChecksForUpdates else { return }
+                await self.performCheck(userInitiated: false)
             }
         }
     }
 
-    /// Safe to call even with a placeholder `SUPublicEDKey` — `SPUStandardUpdaterController` logs and alerts on a misconfigured
-    /// Sparkle setup itself rather than throwing.
-    func start() {
-        controller.startUpdater()
+    func checkForUpdates() {
+        guard canCheckForUpdates else { return }
+        activeTask?.cancel()
+        activeTask = Task { [weak self] in
+            await self?.performCheck(userInitiated: true)
+        }
     }
 
-    /// User-initiated "Check for Updates" — shows Sparkle's standard progress UI.
-    func checkForUpdates() {
-        controller.checkForUpdates(nil)
+    func installAvailableUpdate() {
+        guard case .updateAvailable(let release) = phase else { return }
+        activeTask?.cancel()
+        activeTask = Task { [weak self] in
+            await self?.downloadVerifyAndInstall(release)
+        }
+    }
+
+    func cancelActiveOperation() {
+        activeTask?.cancel()
+        activeTask = nil
+        if case .downloading(let release, _) = phase {
+            phase = .updateAvailable(release)
+        } else if case .checking = phase {
+            phase = .idle
+        }
+    }
+
+    // MARK: - Private Repo Keychain Token
+
+    func saveGitHubToken(_ rawToken: String) -> Bool {
+        let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return false }
+        do {
+            try KeychainManager.save(account: Self.tokenKeychainAccount, data: data)
+            hasSavedToken = true
+            return true
+        } catch {
+            Self.log.error("Failed to store GitHub updater token: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    func removeGitHubToken() {
+        try? KeychainManager.delete(account: Self.tokenKeychainAccount)
+        hasSavedToken = false
+    }
+
+    nonisolated private static func readGitHubToken() -> String? {
+        guard let data = try? KeychainManager.read(account: tokenKeychainAccount),
+              let token = String(data: data, encoding: .utf8)
+        else { return nil }
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    // MARK: - Periodic Scheduling
+
+    private func rescheduleAutomaticChecks() {
+        periodicTimer?.invalidate()
+        periodicTimer = nil
+        guard hasStarted, automaticallyChecksForUpdates else { return }
+        let timer = Timer(timeInterval: Self.autoCheckInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.performCheck(userInitiated: false)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        periodicTimer = timer
+    }
+
+    // MARK: - Release Check
+
+    private func performCheck(userInitiated: Bool) async {
+        if userInitiated {
+            phase = .checking
+        }
+        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0"
+
+        do {
+            let release = try await Self.fetchLatestRelease()
+            guard !Task.isCancelled else { return }
+            if Self.isVersion(release.version, newerThan: currentVersion) {
+                phase = .updateAvailable(release)
+                Self.log.notice("Update available: v\(release.version, privacy: .public) (current \(currentVersion, privacy: .public))")
+            } else {
+                phase = .upToDate(lastChecked: Date())
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            if userInitiated {
+                phase = .error(error.localizedDescription)
+            }
+            Self.log.warning("Update check failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: - Download, Verify & Atomic Install
+
+    private func downloadVerifyAndInstall(_ release: GitHubReleaseInfo) async {
+        phase = .downloading(release, progress: 0)
+        var downloadedDMG: URL?
+        var mountedVolume: URL?
+
+        defer {
+            if let mountedVolume {
+                Self.detachDMG(at: mountedVolume)
+            }
+            if let downloadedDMG {
+                try? FileManager.default.removeItem(at: downloadedDMG)
+            }
+        }
+
+        do {
+            let token = Self.readGitHubToken()
+            let dmgURL = try await Self.downloadDMG(for: release, token: token) { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    guard let self, case .downloading = self.phase else { return }
+                    self.phase = .downloading(release, progress: progress)
+                }
+            }
+            downloadedDMG = dmgURL
+            guard !Task.isCancelled else { return }
+
+            // 1. Verify SHA-256 digest when provided in the GitHub release notes.
+            if let expectedHash = release.expectedSHA256 {
+                phase = .verifying("Verifying SHA-256 checksum…")
+                let actualHash = try await Task.detached(priority: .userInitiated) {
+                    try Self.sha256Hex(of: dmgURL)
+                }.value
+                guard actualHash.caseInsensitiveCompare(expectedHash) == .orderedSame else {
+                    throw UpdaterError.checksumMismatch
+                }
+            }
+
+            // 2. Mount DMG silently and locate the app bundle.
+            phase = .verifying("Mounting disk image…")
+            let mountPoint = try await Task.detached(priority: .userInitiated) {
+                try Self.attachDMG(at: dmgURL)
+            }.value
+            mountedVolume = mountPoint
+
+            let mountedApp = try Self.findAppBundle(in: mountPoint)
+
+            // 3. Verify Apple code signature, Team ID, and Bundle Identifier.
+            phase = .verifying("Verifying Apple code signature…")
+            try await Task.detached(priority: .userInitiated) {
+                try Self.verifyAppCodeSignature(at: mountedApp)
+            }.value
+
+            // 4. Stage verified copy next to currently installed app bundle.
+            phase = .installing
+            let currentAppURL = Bundle.main.bundleURL
+            let installDir = currentAppURL.deletingLastPathComponent()
+            guard FileManager.default.isWritableFile(atPath: installDir.path) else {
+                throw UpdaterError.installLocationNotWritable(installDir.path)
+            }
+
+            let stagingURL = installDir.appendingPathComponent(".GlanceUpdateStaging-\(UUID().uuidString).app")
+            try await Task.detached(priority: .userInitiated) {
+                try Self.copyAppBundle(from: mountedApp, to: stagingURL)
+            }.value
+
+            // Unmount & clean temp DMG before handoff.
+            Self.detachDMG(at: mountPoint)
+            mountedVolume = nil
+            try? FileManager.default.removeItem(at: dmgURL)
+            downloadedDMG = nil
+
+            // 5. Authorize clean exit (no Touch ID Quit loop, no KeepAliveWatchdog fight) and swap + relaunch.
+            SettingsAuthLock.shared.authorizeQuit()
+            Self.spawnAtomicSwapAndRelaunch(stagingApp: stagingURL, targetApp: currentAppURL)
+            NSApp.terminate(nil)
+        } catch {
+            guard !Task.isCancelled else { return }
+            phase = .error(error.localizedDescription)
+            Self.log.error("Update install failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: - Networking & Verification Helpers
+
+    private nonisolated static func fetchLatestRelease() async throws -> GitHubReleaseInfo {
+        let endpoint = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest")!
+        var request = URLRequest(url: endpoint)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+
+        let token = readGitHubToken()
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw UpdaterError.invalidResponse
+        }
+        switch http.statusCode {
+        case 200:
+            break
+        case 401, 403, 404:
+            if token == nil {
+                throw UpdaterError.privateRepoTokenRequired
+            } else {
+                throw UpdaterError.githubAuthFailed(http.statusCode)
+            }
+        default:
+            throw UpdaterError.httpStatus(http.statusCode)
+        }
+
+        let decoded = try JSONDecoder().decode(GHReleaseDTO.self, from: data)
+        guard let dmgAsset = decoded.assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") }),
+              let apiURL = URL(string: dmgAsset.url),
+              let browserURL = URL(string: dmgAsset.browserDownloadURL),
+              let htmlURL = URL(string: decoded.htmlURL)
+        else {
+            throw UpdaterError.noDMGAssetFound
+        }
+
+        let version = decoded.tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+        let body = decoded.body ?? ""
+        return GitHubReleaseInfo(
+            tagName: decoded.tagName,
+            version: version,
+            title: decoded.name?.isEmpty == false ? decoded.name! : "Glance Enhanced \(decoded.tagName)",
+            notes: body,
+            htmlURL: htmlURL,
+            dmgAssetName: dmgAsset.name,
+            dmgAPIURL: apiURL,
+            dmgBrowserURL: browserURL,
+            dmgSizeBytes: dmgAsset.size,
+            expectedSHA256: extractSHA256(from: body)
+        )
+    }
+
+    private nonisolated static func downloadDMG(
+        for release: GitHubReleaseInfo,
+        token: String?,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> URL {
+        // Private GitHub repos require `GET <asset.url>` with `Accept: application/octet-stream` and Bearer auth.
+        // URLSession automatically strips Authorization on cross-host 302 redirect to S3 pre-signed download URLs.
+        let url = (token != nil) ? release.dmgAPIURL : release.dmgBrowserURL
+        var request = URLRequest(url: url)
+        request.setValue("GlanceEnhanced-Updater", forHTTPHeaderField: "User-Agent")
+        if let token {
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        let delegate = DownloadProgressDelegate(expectedBytes: release.dmgSizeBytes, onProgress: onProgress)
+        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (tempURL, response) = try await session.download(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            throw UpdaterError.downloadFailed(code)
+        }
+
+        let destURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GlanceUpdate-\(UUID().uuidString).dmg")
+        try? FileManager.default.removeItem(at: destURL)
+        try FileManager.default.moveItem(at: tempURL, to: destURL)
+        return destURL
+    }
+
+    private nonisolated static func sha256Hex(of fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = handle.readData(ofLength: 1024 * 1024)
+            if chunk.isEmpty { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private nonisolated static func extractSHA256(from releaseNotes: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"\b[0-9a-fA-F]{64}\b"#) else { return nil }
+        let range = NSRange(releaseNotes.startIndex..<releaseNotes.endIndex, in: releaseNotes)
+        guard let match = regex.firstMatch(in: releaseNotes, range: range),
+              let swiftRange = Range(match.range, in: releaseNotes)
+        else { return nil }
+        return String(releaseNotes[swiftRange]).lowercased()
+    }
+
+    private nonisolated static func attachDMG(at dmgURL: URL) throws -> URL {
+        let (status, stdout, stderr) = runProcess(
+            "/usr/bin/hdiutil",
+            arguments: ["attach", "-nobrowse", "-readonly", "-plist", dmgURL.path]
+        )
+        guard status == 0 else {
+            throw UpdaterError.dmgMountFailed(stderr)
+        }
+        guard let plist = try PropertyListSerialization.propertyList(from: stdout, format: nil) as? [String: Any],
+              let entities = plist["system-entities"] as? [[String: Any]],
+              let mountPath = entities.compactMap({ $0["mount-point"] as? String }).first
+        else {
+            throw UpdaterError.dmgMountFailed("Could not locate mounted volume path.")
+        }
+        return URL(fileURLWithPath: mountPath)
+    }
+
+    private nonisolated static func detachDMG(at mountPoint: URL) {
+        _ = runProcess("/usr/bin/hdiutil", arguments: ["detach", "-force", mountPoint.path])
+    }
+
+    private nonisolated static func findAppBundle(in volumeURL: URL) throws -> URL {
+        let items = try FileManager.default.contentsOfDirectory(at: volumeURL, includingPropertiesForKeys: nil)
+        guard let appURL = items.first(where: { $0.pathExtension.lowercased() == "app" }) else {
+            throw UpdaterError.appNotFoundInDMG
+        }
+        return appURL
+    }
+
+    private nonisolated static func verifyAppCodeSignature(at appURL: URL) throws {
+        let (verifyStatus, _, verifyErr) = runProcess(
+            "/usr/bin/codesign",
+            arguments: ["--verify", "--deep", "--strict", appURL.path]
+        )
+        guard verifyStatus == 0 else {
+            throw UpdaterError.signatureVerificationFailed(verifyErr)
+        }
+
+        let (infoStatus, _, infoStderr) = runProcess(
+            "/usr/bin/codesign",
+            arguments: ["-dv", appURL.path]
+        )
+        guard infoStatus == 0,
+              infoStderr.contains("TeamIdentifier=\(expectedTeamID)"),
+              infoStderr.contains("Identifier=\(expectedBundleID)")
+        else {
+            throw UpdaterError.untrustedDeveloperSignature
+        }
+    }
+
+    private nonisolated static func copyAppBundle(from source: URL, to destination: URL) throws {
+        let (status, _, stderr) = runProcess("/usr/bin/ditto", arguments: [source.path, destination.path])
+        guard status == 0 else {
+            throw UpdaterError.copyFailed(stderr)
+        }
+    }
+
+    private nonisolated static func spawnAtomicSwapAndRelaunch(stagingApp: URL, targetApp: URL) {
+        let pid = String(ProcessInfo.processInfo.processIdentifier)
+        let backupApp = targetApp.deletingLastPathComponent()
+            .appendingPathComponent(".GlanceUpdateBackup-\(UUID().uuidString).app")
+
+        let script = """
+        PID="$1"
+        STAGING="$2"
+        TARGET="$3"
+        BACKUP="$4"
+        while /bin/kill -0 "$PID" 2>/dev/null; do /bin/sleep 0.1; done
+        /bin/mv "$TARGET" "$BACKUP" || exit 1
+        if /bin/mv "$STAGING" "$TARGET"; then
+            /bin/rm -rf "$BACKUP"
+            /usr/bin/xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
+            /usr/bin/open "$TARGET"
+        else
+            /bin/mv "$BACKUP" "$TARGET"
+            /usr/bin/open "$TARGET"
+        fi
+        """
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", script, "--", pid, stagingApp.path, targetApp.path, backupApp.path]
+        try? proc.run()
+    }
+
+    private nonisolated static func runProcess(_ executable: String, arguments: [String]) -> (Int32, Data, String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        do {
+            try process.run()
+            let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let errText = String(data: errData, encoding: .utf8) ?? ""
+            return (process.terminationStatus, outData, errText)
+        } catch {
+            return (-1, Data(), error.localizedDescription)
+        }
+    }
+
+    nonisolated static func isVersion(_ remote: String, newerThan local: String) -> Bool {
+        let parse: (String) -> [Int] = { raw in
+            raw.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+                .split(separator: ".")
+                .map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        }
+        let r = parse(remote)
+        let l = parse(local)
+        let maxCount = max(r.count, l.count)
+        for i in 0..<maxCount {
+            let rv = i < r.count ? r[i] : 0
+            let lv = i < l.count ? l[i] : 0
+            if rv != lv { return rv > lv }
+        }
+        return false
     }
 }
 
-/// Receives Sparkle's show/hide callbacks to (a) bring the app forward when it's currently `.accessory`/windowless, and
-/// (b) expose `isPresentingUpdateUI`. Only the three methods needed here are implemented; the rest of the protocol is optional.
-@MainActor
-private final class UpdatePresentationDelegate: NSObject, SPUStandardUserDriverDelegate {
-    private(set) var isPresentingUpdateUI = false
+// MARK: - Helpers & Models
 
-    /// Fires before any modal alert, including the plain "You're up to date" sheet from a manual check.
-    func standardUserDriverWillShowModalAlert() {
-        beginPresenting()
+private nonisolated struct GHReleaseDTO: Decodable, Sendable {
+    struct Asset: Decodable, Sendable {
+        let name: String
+        let url: String
+        let browserDownloadURL: String
+        let size: Int64
+
+        enum CodingKeys: String, CodingKey {
+            case name, url, size
+            case browserDownloadURL = "browser_download_url"
+        }
     }
 
-    /// Fires before Sparkle shows an actual found-update window, covering the real update path once releases exist.
-    func standardUserDriverWillHandleShowingUpdate(
-        _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
+    let tagName: String
+    let name: String?
+    let body: String?
+    let htmlURL: String
+    let assets: [Asset]
+
+    enum CodingKeys: String, CodingKey {
+        case name, body, assets
+        case tagName = "tag_name"
+        case htmlURL = "html_url"
+    }
+}
+
+private nonisolated final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, Sendable {
+    private let expectedBytes: Int64
+    private let onProgress: @Sendable (Double) -> Void
+
+    init(expectedBytes: Int64, onProgress: @escaping @Sendable (Double) -> Void) {
+        self.expectedBytes = expectedBytes
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
     ) {
-        beginPresenting()
+        let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : expectedBytes
+        guard total > 0 else { return }
+        let ratio = min(1.0, max(0.0, Double(totalBytesWritten) / Double(total)))
+        onProgress(ratio)
     }
 
-    /// Fires for every way an update session can end (dismissed, skipped, errored, installed) — the one place to clear the flag.
-    func standardUserDriverWillFinishUpdateSession() {
-        isPresentingUpdateUI = false
-    }
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+}
 
-    private func beginPresenting() {
-        isPresentingUpdateUI = true
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+enum UpdaterError: LocalizedError {
+    case invalidResponse
+    case privateRepoTokenRequired
+    case githubAuthFailed(Int)
+    case httpStatus(Int)
+    case noDMGAssetFound
+    case downloadFailed(Int)
+    case checksumMismatch
+    case dmgMountFailed(String)
+    case appNotFoundInDMG
+    case signatureVerificationFailed(String)
+    case untrustedDeveloperSignature
+    case installLocationNotWritable(String)
+    case copyFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidResponse:
+            return "Invalid response from GitHub."
+        case .privateRepoTokenRequired:
+            return "Add a read-only GitHub token below to check updates from your private repo."
+        case .githubAuthFailed(let code):
+            return "GitHub token rejected (HTTP \(code)). Check that it has Contents read access."
+        case .httpStatus(let code):
+            return "GitHub returned HTTP \(code)."
+        case .noDMGAssetFound:
+            return "Latest release does not contain a .dmg installer."
+        case .downloadFailed(let code):
+            return "Download failed (HTTP \(code))."
+        case .checksumMismatch:
+            return "SHA-256 checksum mismatch — download aborted for safety."
+        case .dmgMountFailed(let msg):
+            return "Could not mount downloaded DMG: \(msg)"
+        case .appNotFoundInDMG:
+            return "No Glance app bundle found inside the DMG."
+        case .signatureVerificationFailed:
+            return "Downloaded app failed Apple code signature verification."
+        case .untrustedDeveloperSignature:
+            return "Update rejected: developer Team ID does not match Glance Enhanced."
+        case .installLocationNotWritable(let dir):
+            return "Cannot write to \(dir). Move Glance to /Applications first."
+        case .copyFailed(let msg):
+            return "Failed to stage update: \(msg)"
+        }
     }
 }

@@ -20,6 +20,8 @@ struct AboutSettingsPage: View {
 
     /// Set once "Clear" has been held down — the popup is the second, final ask.
     @State private var isConfirmingClear = false
+    @State private var isEditingToken = false
+    @State private var tokenDraft = ""
 
     private var versionString: String {
         let info = Bundle.main.infoDictionary
@@ -54,7 +56,7 @@ struct AboutSettingsPage: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: handleIconTap)
 
-            Text("Glance")
+            Text("Glance Enhanced")
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(SettingsMetrics.textPrimary)
 
@@ -68,13 +70,7 @@ struct AboutSettingsPage: View {
 
     private var updatesGroup: some View {
         SettingsGroup {
-            SettingsActionRowContent(
-                title: "Check for Updates",
-                buttonTitle: "Check",
-                isEnabled: updater.canCheckForUpdates
-            ) {
-                updater.checkForUpdates()
-            }
+            updateStatusRow
 
             SettingsGroupDivider()
 
@@ -84,15 +80,218 @@ struct AboutSettingsPage: View {
 
             SettingsGroupDivider()
 
+            tokenConfigRow
+
+            SettingsGroupDivider()
+
             SettingsActionRowContent(
-                title: "Send Feedback",
-                buttonTitle: "Send"
+                title: "GitHub Releases",
+                buttonTitle: "Open"
             ) {
-                if let url = URL(string: "https://tryglance.app/feedback") {
-                    NSWorkspace.shared.open(url)
+                NSWorkspace.shared.open(UpdaterController.releasesPageURL)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(updateRowTitle)
+                        .font(SettingsMetrics.rowFont)
+                        .foregroundStyle(SettingsMetrics.textPrimary)
+                    if let subtitle = updateRowSubtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(updateRowSubtitleColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                updateActionControl
+            }
+
+            if case .downloading(_, let progress) = updater.phase {
+                ProgressView(value: progress)
+                    .tint(GlanceTheme.accent)
+            } else if case .verifying = updater.phase {
+                ProgressView()
+                    .controlSize(.small)
+            } else if case .installing = updater.phase {
+                ProgressView()
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, SettingsMetrics.rowHorizontalInset)
+        .padding(.vertical, 10)
+    }
+
+    private var updateRowTitle: String {
+        switch updater.phase {
+        case .idle, .upToDate, .error:
+            return "Check for Updates"
+        case .checking:
+            return "Checking GitHub Releases…"
+        case .updateAvailable(let release):
+            return "Update Available: v\(release.version)"
+        case .downloading(let release, let progress):
+            return "Downloading v\(release.version) (\(Int(progress * 100))%)…"
+        case .verifying(let step):
+            return step
+        case .installing:
+            return "Installing & Relaunching…"
+        }
+    }
+
+    private var updateRowSubtitle: String? {
+        switch updater.phase {
+        case .idle:
+            return "Source: github.com/\(UpdaterController.repoOwner)/\(UpdaterController.repoName)"
+        case .checking:
+            return "Contacting GitHub Releases API…"
+        case .upToDate(let date):
+            return "You're up to date (checked \(date.formatted(date: .omitted, time: .shortened)))."
+        case .updateAvailable(let release):
+            let mb = Double(release.dmgSizeBytes) / (1024 * 1024)
+            let hashBadge = release.expectedSHA256 != nil ? "SHA-256 + Apple signature verified" : "Apple signature verified"
+            return String(format: "%.1f MB · %@", mb, hashBadge)
+        case .downloading:
+            return "Verifying integrity before replacing app."
+        case .verifying:
+            return "Checking SHA-256 digest and Apple Developer Team ID."
+        case .installing:
+            return "Swapping bundle safely and relaunching Glance…"
+        case .error(let msg):
+            return msg
+        }
+    }
+
+    private var updateRowSubtitleColor: Color {
+        switch updater.phase {
+        case .updateAvailable:
+            return GlanceTheme.accent
+        case .upToDate:
+            return SettingsMetrics.qualityGoodColor
+        case .error:
+            return SettingsMetrics.qualityFairColor
+        default:
+            return SettingsMetrics.textSecondary
+        }
+    }
+
+    @ViewBuilder
+    private var updateActionControl: some View {
+        switch updater.phase {
+        case .updateAvailable(let release):
+            Button {
+                updater.installAvailableUpdate()
+            } label: {
+                Text("Install v\(release.version)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(GlanceTheme.accent))
+            }
+            .buttonStyle(.plain)
+        case .checking, .downloading:
+            Button {
+                updater.cancelActiveOperation()
+            } label: {
+                Text("Cancel")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(SettingsMetrics.textPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(SettingsMetrics.rowColor))
+                    .overlay(Capsule().strokeBorder(SettingsMetrics.rowBorder, lineWidth: SettingsMetrics.rowBorderWidth))
+            }
+            .buttonStyle(.plain)
+        case .verifying, .installing:
+            EmptyView()
+        default:
+            Button {
+                updater.checkForUpdates()
+            } label: {
+                Text("Check")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(SettingsMetrics.textPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(SettingsMetrics.rowColor))
+                    .overlay(Capsule().strokeBorder(SettingsMetrics.rowBorder, lineWidth: SettingsMetrics.rowBorderWidth))
+            }
+            .buttonStyle(.plain)
+            .disabled(!updater.canCheckForUpdates)
+        }
+    }
+
+    private var tokenConfigRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Private Repo Token")
+                        .font(SettingsMetrics.rowFont)
+                        .foregroundStyle(SettingsMetrics.textPrimary)
+                    Text(updater.hasSavedToken ? "Saved securely in macOS Keychain" : "Optional — needed for private GitHub repo updates")
+                        .font(.system(size: 11))
+                        .foregroundStyle(updater.hasSavedToken ? SettingsMetrics.qualityGoodColor : SettingsMetrics.textSecondary)
+                }
+                Spacer()
+                if updater.hasSavedToken && !isEditingToken {
+                    Button {
+                        updater.removeGitHubToken()
+                    } label: {
+                        Text("Remove")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(SettingsMetrics.textSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(SettingsMetrics.rowColor))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    isEditingToken.toggle()
+                    tokenDraft = ""
+                } label: {
+                    Text(isEditingToken ? "Close" : (updater.hasSavedToken ? "Update" : "Set Token"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(SettingsMetrics.textPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(SettingsMetrics.rowColor))
+                        .overlay(Capsule().strokeBorder(SettingsMetrics.rowBorder, lineWidth: SettingsMetrics.rowBorderWidth))
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isEditingToken {
+                HStack(spacing: 8) {
+                    SecureField("github_pat_… (Contents: Read-only)", text: $tokenDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                    Button {
+                        if updater.saveGitHubToken(tokenDraft) {
+                            tokenDraft = ""
+                            isEditingToken = false
+                        }
+                    } label: {
+                        Text("Save")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(GlanceTheme.accent))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
+        .padding(.horizontal, SettingsMetrics.rowHorizontalInset)
+        .padding(.vertical, 10)
     }
 
     private var creditsSection: some View {
@@ -108,6 +307,8 @@ struct AboutSettingsPage: View {
     }
 
     private static let credits: [Credit] = [
+        Credit(name: "Glance (Original)", note: "Original creator Jonathan Zhou (@jonnyoo).", icon: "appicon",
+               url: URL(string: "https://github.com/jonnyoo/glance")!),
         Credit(name: "The Boring Notch", note: "For the notch window physics.", icon: "CreditBoringNotch",
                url: URL(string: "https://github.com/TheBoredTeam/boring.notch")!),
         Credit(name: "InsightFace", note: "The ArcFace model doing the recognition.", icon: "CreditInsightFace",
