@@ -1,0 +1,189 @@
+//
+//  ArcFaceEmbedder.swift
+//  glance
+//
+//  Requires a canonically-aligned 112x112 input (see FaceAligner) — unlike VisionFeaturePrintEmbedder, accuracy depends on alignment.
+//
+
+import CoreML
+import CoreGraphics
+import CoreVideo
+
+enum ArcFaceEmbedderError: LocalizedError {
+    case modelNotFound
+    case modelLoadFailed(String)
+    case pixelBufferCreationFailed
+    case unexpectedInputSize(got: (Int, Int), expected: Int)
+    case unexpectedOutput(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .modelNotFound:
+            return "ArcFace.mlpackage/mlmodelc not found in the app bundle. Run tools/convert_arcface.py, then add glance/Models/ArcFace.mlpackage to the Xcode project."
+        case .modelLoadFailed(let detail):
+            return "Failed to load the ArcFace Core ML model: \(detail)"
+        case .pixelBufferCreationFailed:
+            return "Couldn't prepare the aligned face image for Core ML."
+        case .unexpectedInputSize(let got, let expected):
+            return "ArcFaceEmbedder expects a \(expected)x\(expected) aligned image, got \(got.0)x\(got.1). Run the face through FaceAligner first."
+        case .unexpectedOutput(let detail):
+            return "ArcFace model produced an unexpected output: \(detail)"
+        }
+    }
+}
+
+nonisolated final class ArcFaceEmbedder: FaceEmbedder, @unchecked Sendable {
+    nonisolated let name = "ArcFace (w600k_r50)"
+    nonisolated let modelIdentifier = "arcface-w600k_r50-v1"
+    nonisolated let embeddingDimension = 512
+    nonisolated let requiresAlignment = true
+
+    private static let inputSize = FaceAligner.outputSize
+    private static let inputName = "input_image"
+    private static let outputName = "embedding"
+
+    // Loaded once and reused — model load dominates a single inference.
+    private let model: MLModel
+    private let pixelBufferPool: CVPixelBufferPool
+
+    /// Throws immediately if the model isn't bundled, so callers can fall back to `VisionFeaturePrintEmbedder`.
+    init() throws {
+        guard let modelURL = Self.locateModel() else {
+            throw ArcFaceEmbedderError.modelNotFound
+        }
+
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = Self.preferredComputeUnits
+
+        do {
+            model = try MLModel(contentsOf: modelURL, configuration: configuration)
+        } catch {
+            throw ArcFaceEmbedderError.modelLoadFailed(error.localizedDescription)
+        }
+
+        guard let pool = Self.makePixelBufferPool(size: Self.inputSize) else {
+            throw ArcFaceEmbedderError.pixelBufferCreationFailed
+        }
+        pixelBufferPool = pool
+    }
+
+    /// Kept off the GPU where there's a Neural Engine: scans run while the notch is animating, and inference on the GPU
+    /// competed with the window server for the same frame deadlines. Macs without one (Intel) keep `.all`, since CPU-only
+    /// inference there would slow recognition down.
+    private static var preferredComputeUnits: MLComputeUnits {
+        let hasNeuralEngine = MLModel.availableComputeDevices.contains { device in
+            if case .neuralEngine = device { return true }
+            return false
+        }
+        return hasNeuralEngine ? .cpuAndNeuralEngine : .all
+    }
+
+    /// Both names are checked in case the file was added under a different name.
+    private static func locateModel() -> URL? {
+        for name in ["ArcFace", "w600k_mbf"] {
+            if let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") {
+                return url
+            }
+        }
+        return nil
+    }
+
+    private static func makePixelBufferPool(size: Int) -> CVPixelBufferPool? {
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: size,
+            kCVPixelBufferHeightKey as String: size,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+        ]
+        var pool: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes as CFDictionary, &pool)
+        return pool
+    }
+
+    /// Runs one silent dummy prediction so Core ML finishes ANE compilation/allocation before the first lock screen scan.
+    nonisolated func warmUp() {
+        var pixelBufferOut: CVPixelBuffer?
+        let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pixelBufferPool, &pixelBufferOut)
+        guard status == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else { return }
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+            let bytes = CVPixelBufferGetBytesPerRow(pixelBuffer) * CVPixelBufferGetHeight(pixelBuffer)
+            memset(base, 0, bytes)
+        }
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+        guard let input = try? MLDictionaryFeatureProvider(dictionary: [Self.inputName: MLFeatureValue(pixelBuffer: pixelBuffer)]) else { return }
+        _ = try? model.prediction(from: input)
+    }
+
+    /// `MLModel.prediction(from:)` is synchronous/blocking — callers run embedders off the main actor.
+    nonisolated func embedding(for face: CGImage) throws -> [Float] {
+        guard face.width == Self.inputSize, face.height == Self.inputSize else {
+            throw ArcFaceEmbedderError.unexpectedInputSize(got: (face.width, face.height), expected: Self.inputSize)
+        }
+
+        var pixelBufferOut: CVPixelBuffer?
+        let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pixelBufferPool, &pixelBufferOut)
+        guard status == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
+            throw ArcFaceEmbedderError.pixelBufferCreationFailed
+        }
+        try Self.render(face, into: pixelBuffer)
+
+        let input = try MLDictionaryFeatureProvider(dictionary: [Self.inputName: MLFeatureValue(pixelBuffer: pixelBuffer)])
+        let output = try model.prediction(from: input)
+
+        guard let multiArray = output.featureValue(for: Self.outputName)?.multiArrayValue else {
+            throw ArcFaceEmbedderError.unexpectedOutput("no '\(Self.outputName)' output found")
+        }
+        guard multiArray.count == embeddingDimension else {
+            throw ArcFaceEmbedderError.unexpectedOutput("expected \(embeddingDimension) floats, got \(multiArray.count)")
+        }
+
+        let raw = Self.floatVector(from: multiArray)
+        return FaceEmbedding.l2Normalized(raw)
+    }
+
+    private static func render(_ image: CGImage, into pixelBuffer: CVPixelBuffer) throws {
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+
+        guard let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(pixelBuffer),
+            width: CVPixelBufferGetWidth(pixelBuffer),
+            height: CVPixelBufferGetHeight(pixelBuffer),
+            bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(pixelBuffer),
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else {
+            throw ArcFaceEmbedderError.pixelBufferCreationFailed
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+
+    /// Fast contiguous buffer read for Float32 / Float16 outputs, falling back to subscript for non-contiguous strides.
+    private static func floatVector(from array: MLMultiArray) -> [Float] {
+        let count = array.count
+        let isContiguous = array.strides.last?.intValue == 1 && (array.shape.count <= 1 || array.shape.dropLast().allSatisfy { $0.intValue == 1 })
+        if isContiguous {
+            switch array.dataType {
+            case .float32:
+                let ptr = array.dataPointer.assumingMemoryBound(to: Float.self)
+                return Array(UnsafeBufferPointer(start: ptr, count: count))
+            case .float16:
+                let ptr = array.dataPointer.assumingMemoryBound(to: Float16.self)
+                var result = [Float](repeating: 0, count: count)
+                for i in 0..<count {
+                    result[i] = Float(ptr[i])
+                }
+                return result
+            default:
+                break
+            }
+        }
+        var result = [Float](repeating: 0, count: count)
+        for i in 0..<count {
+            result[i] = array[i].floatValue
+        }
+        return result
+    }
+}
