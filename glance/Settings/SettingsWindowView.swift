@@ -103,9 +103,6 @@ struct SettingsWindowView: View {
             pager.reset(to: .general)
             authLock.lockUI()
         }
-        // Warms the camera list off the main thread, so the Camera page's
-        // pickers already know device names when it first slides in.
-        .task { _ = await CameraDeviceCatalog.loadAvailableDevices() }
         .onChange(of: environment.isDebugSectionRevealed, initial: true) { _, revealed in
             pager.setTabs(SettingsTab.visibleTabs(includingDebug: revealed))
         }
@@ -303,8 +300,6 @@ private struct SettingsPageScroll: View {
                 YourFaceSettingsPage(environment: environment)
             case .password:
                 PasswordSettingsPage(pocController: environment.pocController)
-            case .camera:
-                CameraSettingsPage(pocController: environment.pocController)
             case .recognition:
                 RecognitionSettingsPage(
                     coordinator: environment.faceUnlockCoordinator,

@@ -12,7 +12,6 @@ enum SettingsTab: String, CaseIterable, Identifiable, Hashable {
     case general
     case yourFace
     case password
-    case camera
     case recognition
     case places
     case security
@@ -26,7 +25,6 @@ enum SettingsTab: String, CaseIterable, Identifiable, Hashable {
         case .general: return "General"
         case .yourFace: return "Face"
         case .password: return "Password"
-        case .camera: return "Camera"
         case .recognition: return "Recognition"
         case .places: return "Places"
         case .security: return "Security"
@@ -42,7 +40,6 @@ enum SettingsTab: String, CaseIterable, Identifiable, Hashable {
         case .general: return .system("gearshape.fill")
         case .yourFace: return .asset("MenuBarIcon")
         case .password: return .system("lock.fill")
-        case .camera: return .system("video.fill")
         case .recognition: return .system("sparkle")
         case .places: return .system("location.fill")
         case .security: return .system("shield.lefthalf.filled")

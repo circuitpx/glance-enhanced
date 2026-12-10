@@ -603,7 +603,8 @@ final class GlanceSettings {
         appLockRelockPolicy = defaults.string(forKey: Key.appLockRelockPolicy)
             .flatMap(AppLockRelockPolicy.init(rawValue:)) ?? .onQuitOnly
         keepAliveWatchdogEnabled = defaults.object(forKey: Key.keepAliveWatchdogEnabled) as? Bool ?? false
-        builtInCameraOnly = defaults.object(forKey: Key.builtInCameraOnly) as? Bool ?? true
+        builtInCameraOnly = true
+        CameraDeviceCatalog.builtInCameraOnly = true
         failedAttemptLockoutEnabled = defaults.object(forKey: Key.failedAttemptLockoutEnabled) as? Bool ?? true
         failedAttemptLockoutLimit = (defaults.object(forKey: Key.failedAttemptLockoutLimit) as? Int)
             .map { min(max($0, 2), 20) } ?? 5
