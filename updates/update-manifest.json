@@ -1,0 +1,20 @@
+{
+  "tagName": "v1.23.0",
+  "version": "1.23.0",
+  "title": "Glance Enhanced v1.23.0",
+  "notes": "Faster, smoother Face Unlock across M1–M5 MacBooks, optional Uninstall Protection during first-time Dynamic Island setup (no automatic lock on update), and streamlined Touch ID prompts so only crucial security actions ask for re-authentication.",
+  "htmlURL": "https://github.com/circuitpx/glance-enhanced/releases/tag/v1.23.0",
+  "dmg": {
+    "name": "Glance-Enhanced-1.23.0.dmg",
+    "downloadURL": "https://circuitpx.github.io/glance-enhanced/updates/Glance-Enhanced-Latest.dmg",
+    "sizeBytes": 93043000,
+    "sha256": "fa90e6c39c4a22cad0facf8f2d809e8d6bb268f4e71675659e45abcaccf280b2"
+  },
+  "delta": {
+    "name": "Glance-1.23.0-Delta.tar.gz",
+    "downloadURL": "https://circuitpx.github.io/glance-enhanced/updates/Glance-Latest-Delta.tar.gz",
+    "sizeBytes": 6749598,
+    "sha256": "837bfc230c512dd56888c823eba0c040dc3f396234fcf5332cd6bb4eaa59148e"
+  },
+  "backupManifestURL": null
+}

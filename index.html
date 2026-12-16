@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Glance Enhanced — The Best Face Unlock for MacBooks, by circuitpx</title>
+  <meta name="description" content="Glance Enhanced is the best free Face Unlock (Face ID) for MacBooks, by circuitpx. Instant 0.35s unlock, dark-room Rim Light, Dynamic Island App Lock, and Walk-Away Auto-Lock — 100% private and offline.">
+  <meta name="keywords" content="glance enhanced, best face unlock for macbooks, face unlock macos, face id for macbook, macos app lock, apple silicon face unlock, circuitpx">
+  <meta name="author" content="circuitpx">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://circuitpx.github.io/glance-enhanced/">
+  <link rel="icon" type="image/png" href="screenshots/appicon-header.png">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://circuitpx.github.io/glance-enhanced/">
+  <meta property="og:title" content="Glance Enhanced — The Best Face Unlock for MacBooks, by circuitpx">
+  <meta property="og:description" content="Instant 0.35s MacBook Face Unlock, dark-room Rim Light, and Dynamic Island App Lock. 100% private & free.">
+  <meta property="og:image" content="https://circuitpx.github.io/glance-enhanced/screenshots/social-preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Glance Enhanced — The Best Face Unlock for MacBooks">
+  <meta name="twitter:description" content="Instant 0.35s MacBook Face Unlock, dark-room Rim Light, and Dynamic Island App Lock — by circuitpx.">
+  <meta name="twitter:image" content="https://circuitpx.github.io/glance-enhanced/screenshots/social-preview.jpg">
+
+  <!-- Structured Data for Google Search -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Glance Enhanced",
+    "alternateName": ["Glance Enhanced by circuitpx", "Best Face Unlock for MacBooks"],
+    "description": "The best free Face Unlock for MacBooks, by circuitpx. Instant 0.35s Face ID, dark-room Rim Light, Dynamic Island App Lock, photo spoof blocking, and Walk-Away Auto-Lock — 100% on-device.",
+    "url": "https://circuitpx.github.io/glance-enhanced/",
+    "downloadUrl": "https://circuitpx.github.io/glance-enhanced/updates/Glance-Enhanced-Latest.dmg",
+    "softwareVersion": "1.23.0",
+    "operatingSystem": "macOS 15 Sequoia or later (Apple Silicon)",
+    "applicationCategory": "SecurityApplication",
+    "license": "https://github.com/circuitpx/glance-enhanced/blob/main/LICENSE",
+    "image": "https://circuitpx.github.io/glance-enhanced/screenshots/social-preview.jpg",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "author": {
+      "@type": "Person",
+      "name": "circuitpx",
+      "url": "https://github.com/circuitpx"
+    }
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #f4f9ff;
+      --surface: rgba(255, 255, 255, 0.78);
+      --border: rgba(14, 134, 232, 0.14);
+      --ink: #0b1b33;
+      --muted: #546d8c;
+      --blue: #0066ff;
+      --sky: #0ea5e9;
+      --grad: linear-gradient(125deg, #0055ff 0%, #0ea5e9 52%, #38bdf8 100%);
+      --grad-soft: linear-gradient(135deg, #0066ff 0%, #0ea5e9 100%);
+      --shadow: 0 20px 50px rgba(14, 116, 214, 0.08);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(900px 520px at 50% -120px, rgba(56, 189, 248, 0.24), transparent 70%),
+        radial-gradient(600px 420px at 90% 28%, rgba(14, 165, 233, 0.12), transparent 70%),
+        radial-gradient(520px 380px at 8% 60%, rgba(96, 165, 250, 0.11), transparent 70%),
+        var(--bg);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Minimal Top Bar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      background: rgba(244, 249, 255, 0.72);
+      border-bottom: 1px solid rgba(14, 134, 232, 0.09);
+    }
+
+    .nav {
+      height: 62px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 750;
+      font-size: 15.5px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      box-shadow: 0 4px 12px rgba(0, 102, 255, 0.16);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .nav-actions a:hover { color: var(--blue); }
+
+    .nav-pill {
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: var(--grad-soft);
+      color: #fff !important;
+      font-size: 13.5px;
+      font-weight: 650;
+      box-shadow: 0 8px 20px rgba(0, 102, 255, 0.22);
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .nav-pill:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 24px rgba(0, 102, 255, 0.30);
+    }
+
+    /* Gradient Text Utility */
+    .grad-text {
+      background: var(--grad);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 84px 0 48px;
+    }
+
+    .app-icon {
+      width: 82px;
+      height: 82px;
+      border-radius: 20px;
+      box-shadow: 0 20px 44px rgba(14, 165, 233, 0.24);
+      margin-bottom: 24px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--blue);
+      background: rgba(14, 165, 233, 0.10);
+      border: 1px solid rgba(14, 165, 233, 0.20);
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      font-size: clamp(42px, 7.2vw, 72px);
+      font-weight: 850;
+      letter-spacing: -0.045em;
+      line-height: 1.02;
+      margin-bottom: 14px;
+    }
+
+    .tagline {
+      font-size: clamp(20px, 3vw, 28px);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+
+    .byline {
+      font-size: 14.5px;
+      font-weight: 650;
+      color: var(--sky);
+      letter-spacing: 0.01em;
+      margin-bottom: 22px;
+    }
+
+    .lead {
+      max-width: 540px;
+      margin: 0 auto 32px;
+      font-size: 16.5px;
+      color: var(--muted);
+    }
+
+    .cta-group {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 14px 28px;
+      border-radius: 999px;
+      font-size: 15.5px;
+      font-weight: 680;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+    }
+
+    .btn:hover { transform: translateY(-2px); }
+
+    .btn-primary {
+      background: var(--grad-soft);
+      color: #fff;
+      box-shadow: 0 14px 32px rgba(0, 102, 255, 0.26);
+    }
+
+    .btn-primary:hover {
+      box-shadow: 0 18px 38px rgba(0, 102, 255, 0.34);
+    }
+
+    .btn-ghost {
+      background: var(--surface);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      box-shadow: 0 8px 24px rgba(14, 116, 214, 0.05);
+    }
+
+    .btn-ghost:hover { background: #fff; }
+
+    .meta {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Hero Preview */
+    .preview {
+      margin: 46px 0 56px;
+      border-radius: 24px;
+      overflow: hidden;
+      background: #fff;
+      padding: 8px;
+      border: 1px solid var(--border);
+      box-shadow: 0 28px 70px rgba(14, 116, 214, 0.12);
+    }
+
+    .preview img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 17px;
+    }
+
+    /* Minimal Stats */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-bottom: 72px;
+    }
+
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 26px 18px;
+      text-align: center;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(12px);
+    }
+
+    .stat-num {
+      font-size: clamp(28px, 4vw, 40px);
+      font-weight: 850;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      margin-bottom: 6px;
+    }
+
+    .stat-lbl {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    /* Highlights */
+    .section {
+      padding: 20px 0 64px;
+    }
+
+    .section-head {
+      text-align: center;
+      margin-bottom: 34px;
+    }
+
+    h2 {
+      font-size: clamp(28px, 4.2vw, 42px);
+      font-weight: 820;
+      letter-spacing: -0.035em;
+      line-height: 1.1;
+      margin-bottom: 8px;
+    }
+
+    .section-sub {
+      font-size: 15.5px;
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 26px 24px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(12px);
+      transition: transform 0.18s ease, border-color 0.18s ease;
+    }
+
+    .card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(14, 165, 233, 0.34);
+    }
+
+    .card h3 {
+      font-size: 17px;
+      font-weight: 760;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+      color: var(--ink);
+    }
+
+    .card p {
+      font-size: 14px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* Beyond Original Glance */
+    .upgrade-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 10px 28px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(12px);
+    }
+
+    .upgrade-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px 0;
+      border-bottom: 1px solid rgba(14, 134, 232, 0.09);
+    }
+
+    .upgrade-row:last-child { border-bottom: none; }
+
+    .upgrade-k {
+      font-weight: 750;
+      font-size: 15px;
+      color: var(--ink);
+    }
+
+    .upgrade-v {
+      font-weight: 650;
+      font-size: 14.5px;
+      text-align: right;
+    }
+
+    /* Compact Install Tip */
+    .install-tip {
+      margin: 42px auto 0;
+      max-width: 640px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 16px 22px;
+      box-shadow: 0 10px 30px rgba(14, 116, 214, 0.05);
+    }
+
+    .install-tip summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14.5px;
+      font-weight: 680;
+      color: var(--ink);
+    }
+
+    .install-tip summary::-webkit-details-marker { display: none; }
+    .install-tip summary::after {
+      content: "+";
+      font-size: 18px;
+      font-weight: 600;
+      color: var(--sky);
+    }
+    .install-tip[open] summary::after { content: "−"; }
+
+    .install-tip p {
+      margin-top: 12px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* Footer */
+    footer {
+      text-align: center;
+      padding: 36px 0 56px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    footer a {
+      color: var(--blue);
+      font-weight: 600;
+    }
+
+    footer a:hover { text-decoration: underline; }
+
+    .footer-links {
+      margin-top: 8px;
+      font-size: 13px;
+    }
+
+    @media (max-width: 760px) {
+      .hero { padding: 56px 0 32px; }
+      .stats { grid-template-columns: 1fr; gap: 12px; }
+      .grid { grid-template-columns: 1fr; }
+      .upgrade-row { flex-direction: column; align-items: flex-start; gap: 4px; }
+      .upgrade-v { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#">
+        <img src="screenshots/appicon-header.png" alt="Glance Enhanced">
+        <span>Glance Enhanced</span>
+      </a>
+      <div class="nav-actions">
+        <a href="https://github.com/circuitpx/glance-enhanced" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-pill" href="https://circuitpx.github.io/glance-enhanced/updates/Glance-Enhanced-Latest.dmg">Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <section class="hero">
+      <img class="app-icon" src="screenshots/appicon-header.png" alt="Glance Enhanced">
+      <div><span class="chip">v1.23.0 · Free for Apple Silicon</span></div>
+      <h1 class="grad-text">Glance Enhanced</h1>
+      <p class="tagline">The best Face Unlock for MacBooks.</p>
+      <p class="byline">by circuitpx</p>
+      <p class="lead">Instant Face ID from the notch, automatic dark-room lighting, and Dynamic Island App Lock — completely private and free.</p>
+
+      <div class="cta-group">
+        <a class="btn btn-primary" href="https://circuitpx.github.io/glance-enhanced/updates/Glance-Enhanced-Latest.dmg">Download for Mac</a>
+        <a class="btn btn-ghost" href="https://github.com/circuitpx/glance-enhanced" target="_blank" rel="noopener">View on GitHub</a>
+      </div>
+      <p class="meta">macOS 15+ · Apple Silicon M1, M2, M3, M4 &amp; M5</p>
+
+      <div class="preview">
+        <img src="screenshots/hero-dynamic-island-applock.jpg" alt="Glance Enhanced Dynamic Island Face Unlock & App Lock">
+      </div>
+
+      <div class="stats">
+        <div class="stat">
+          <div class="stat-num grad-text">0.35s</div>
+          <div class="stat-lbl">Instant Unlock</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num grad-text">100%</div>
+          <div class="stat-lbl">Private On-Device</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num grad-text">Free</div>
+          <div class="stat-lbl">Zero Ads · Auto-Updates</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Everything MacBook Face ID <span class="grad-text">should be.</span></h2>
+        <p class="section-sub">Fast, effortless, and built for everyday MacBooks.</p>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h3>Instant Unlock</h3>
+          <p>Opens your MacBook in a blink — tuned smoothly for every M1 to M5 Mac.</p>
+        </div>
+        <div class="card">
+          <h3>Dark-Room Rim Light</h3>
+          <p>Soft screen-edge glow lights your face automatically whenever the room gets dark.</p>
+        </div>
+        <div class="card">
+          <h3>Glasses &amp; Angles</h3>
+          <p>Adapts to glasses, lighting changes, and natural tilted viewing angles.</p>
+        </div>
+        <div class="card">
+          <h3>Dynamic Island App Lock</h3>
+          <p>Lock WhatsApp, Notes, Mail, or any app with Face ID and automatic Touch ID fallback.</p>
+        </div>
+        <div class="card">
+          <h3>Blocks Photos &amp; Screens</h3>
+          <p>Stops phone photos, closed eyes, and looking-away unlocks automatically.</p>
+        </div>
+        <div class="card">
+          <h3>Walk-Away Auto-Lock</h3>
+          <p>Locks your Mac when you step away, someone else sits down, or the camera is covered.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Upgraded from <span class="grad-text">Original Glance.</span></h2>
+      </div>
+
+      <div class="upgrade-box">
+        <div class="upgrade-row">
+          <span class="upgrade-k">Unlock Speed</span>
+          <span class="upgrade-v grad-text">4×–6× faster (~0.35s)</span>
+        </div>
+        <div class="upgrade-row">
+          <span class="upgrade-k">Low Light &amp; Glasses</span>
+          <span class="upgrade-v grad-text">Auto Rim Light + adaptive glasses &amp; angles</span>
+        </div>
+        <div class="upgrade-row">
+          <span class="upgrade-k">Everyday Security</span>
+          <span class="upgrade-v grad-text">App Lock, photo block, eye check &amp; Walk-Away Guard</span>
+        </div>
+        <div class="upgrade-row">
+          <span class="upgrade-k">Setup &amp; Updates</span>
+          <span class="upgrade-v grad-text">Guided notch setup + fast automatic updates</span>
+        </div>
+      </div>
+
+      <details class="install-tip">
+        <summary>First time installing on Mac?</summary>
+        <p>Drag <strong>glance</strong> into your Applications folder and open it. If macOS shows an unverified app notice, click <strong>Done</strong>, open <strong>System Settings → Privacy &amp; Security</strong>, and click <strong>Open Anyway</strong>.</p>
+      </details>
+    </section>
+
+  </main>
+
+  <footer class="wrap">
+    <div><strong>Glance Enhanced</strong> · The best Face Unlock for MacBooks, by <a href="https://github.com/circuitpx" target="_blank" rel="noopener">circuitpx</a></div>
+    <div class="footer-links">
+      Enhanced from original <a href="https://github.com/jonnyoo/glance" target="_blank" rel="noopener">Glance</a> by @jonnyoo ·
+      <a href="https://github.com/circuitpx/glance-enhanced" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://circuitpx.github.io/glance-enhanced/updates/Glance-Enhanced-Latest.dmg">Download v1.23.0</a>
+    </div>
+  </footer>
+
+</body>
+</html>
