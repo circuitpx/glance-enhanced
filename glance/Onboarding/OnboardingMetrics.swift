@@ -49,6 +49,8 @@ enum OnboardingMetrics {
     static let pillAnimationStyleHeight: CGFloat = 270
     static let notchTriggersHeight: CGFloat = 260
     static let pillTriggersHeight: CGFloat = 260
+    static let notchUninstallProtectionHeight: CGFloat = 268
+    static let pillUninstallProtectionHeight: CGFloat = 268
     static let notchCompleteHeight: CGFloat = 95
     static let pillCompleteHeight: CGFloat = 95
 
@@ -76,6 +78,8 @@ enum OnboardingMetrics {
         case (.animationStyle, .pill): return pillAnimationStyleHeight
         case (.triggers, .notch): return notchTriggersHeight
         case (.triggers, .pill): return pillTriggersHeight
+        case (.uninstallProtection, .notch): return notchUninstallProtectionHeight
+        case (.uninstallProtection, .pill): return pillUninstallProtectionHeight
         case (.complete, .notch): return notchCompleteHeight
         case (.complete, .pill): return pillCompleteHeight
         }

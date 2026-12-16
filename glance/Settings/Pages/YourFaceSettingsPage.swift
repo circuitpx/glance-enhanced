@@ -235,14 +235,11 @@ struct YourFaceSettingsPage: View {
             set: { newValue in
                 let current = store.identities.first { $0.id == identity.id }?.isEnabled ?? true
                 guard newValue != current else { return }
-                Task {
-                    guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Change enrolled face status") else { return }
-                    do {
-                        try store.setEnabled(newValue, for: identity.id)
-                        writeError = nil
-                    } catch {
-                        writeError = error.localizedDescription
-                    }
+                do {
+                    try store.setEnabled(newValue, for: identity.id)
+                    writeError = nil
+                } catch {
+                    writeError = error.localizedDescription
                 }
             }
         )

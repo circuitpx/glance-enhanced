@@ -351,12 +351,7 @@ struct SecuritySettingsPage: View {
                     subtitle: "Pauses Face Unlock after repeated failures or spoofs until unlocked once via Touch ID or Mac password.",
                     subtitleMaxWidth: SettingsMetrics.rowSubtitleMaxWidth
                 ) {
-                    GlanceToggle(isOn: protectedBinding(
-                        get: { settings.failedAttemptLockoutEnabled },
-                        set: { settings.failedAttemptLockoutEnabled = $0 },
-                        requireAuthWhen: false,
-                        reason: "Disable failed-attempt lockout"
-                    ))
+                    GlanceToggle(isOn: $settings.failedAttemptLockoutEnabled)
                 }
                 SettingsGroupDivider()
                 SettingsRowContent(
@@ -452,12 +447,7 @@ struct SecuritySettingsPage: View {
                     subtitle: "Checks every 30s for 5s and locks if you leave or someone else sits down.",
                     subtitleMaxWidth: SettingsMetrics.rowSubtitleMaxWidth
                 ) {
-                    GlanceToggle(isOn: protectedBinding(
-                        get: { settings.walkAwayAutoLockEnabled },
-                        set: { settings.walkAwayAutoLockEnabled = $0 },
-                        requireAuthWhen: false,
-                        reason: "Disable walk-away auto-lock"
-                    ))
+                    GlanceToggle(isOn: $settings.walkAwayAutoLockEnabled)
                 }
                 SettingsGroupDivider()
                 SettingsRowContent(
@@ -465,12 +455,7 @@ struct SecuritySettingsPage: View {
                     subtitle: "Stays unlocked while anyone is present; locks only when no face is seen.",
                     subtitleMaxWidth: SettingsMetrics.rowSubtitleMaxWidth
                 ) {
-                    GlanceToggle(isOn: protectedBinding(
-                        get: { settings.walkAwayAllowAnyFace },
-                        set: { settings.walkAwayAllowAnyFace = $0 },
-                        requireAuthWhen: true,
-                        reason: "Allow any face to keep Mac unlocked"
-                    ))
+                    GlanceToggle(isOn: $settings.walkAwayAllowAnyFace)
                 }
                 .opacity(settings.walkAwayAutoLockEnabled ? 1 : 0.4)
                 .allowsHitTesting(settings.walkAwayAutoLockEnabled)
@@ -489,12 +474,7 @@ struct SecuritySettingsPage: View {
                     subtitle: "Captures unlocks, unknown faces, and spoof attempts encrypted inside Glance's core folder.",
                     subtitleMaxWidth: SettingsMetrics.rowSubtitleMaxWidth
                 ) {
-                    GlanceToggle(isOn: protectedBinding(
-                        get: { settings.securitySnapshotsEnabled },
-                        set: { settings.securitySnapshotsEnabled = $0 },
-                        requireAuthWhen: false,
-                        reason: "Disable security snapshots"
-                    ))
+                    GlanceToggle(isOn: $settings.securitySnapshotsEnabled)
                 }
                 SettingsGroupDivider()
                 SettingsRowContent(
@@ -851,19 +831,8 @@ struct SecuritySettingsPage: View {
 
     private func toggleAuthMethod(for entry: LockedAppEntry) {
         let next: AppLockAuthMethod = entry.authMethod == .faceOrTouchID ? .touchIDOnly : .faceOrTouchID
-        let apply = {
-            if let idx = settings.lockedApps.firstIndex(where: { $0.bundleIdentifier == entry.bundleIdentifier }) {
-                settings.lockedApps[idx].authMethod = next
-            }
-        }
-        // Weakening from Touch ID only -> Face + Touch ID requires fresh Touch ID confirmation.
-        if next == .faceOrTouchID {
-            Task {
-                guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Allow Face Unlock for \(entry.displayName)") else { return }
-                apply()
-            }
-        } else {
-            apply()
+        if let idx = settings.lockedApps.firstIndex(where: { $0.bundleIdentifier == entry.bundleIdentifier }) {
+            settings.lockedApps[idx].authMethod = next
         }
     }
 
@@ -893,46 +862,20 @@ struct SecuritySettingsPage: View {
 
     private func toggleLendingModeFromUI() {
         if securityState.isLendingModeActive {
-            Task {
-                guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "End Lending Mode") else { return }
-                securityState.endLendingMode(appLockMonitor: appLockMonitor)
-            }
+            securityState.endLendingMode(appLockMonitor: appLockMonitor)
         } else {
-            let mins = settings.lendingDurationMinutes
-            Task {
-                guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Start Lending Mode") else { return }
-                securityState.startLendingMode(minutes: mins, appLockMonitor: appLockMonitor)
-            }
+            securityState.startLendingMode(minutes: settings.lendingDurationMinutes, appLockMonitor: appLockMonitor)
         }
     }
 
     private func updateFailedAttemptLimit(_ count: Int) {
         guard count != settings.failedAttemptLockoutLimit else { return }
-        if count > settings.failedAttemptLockoutLimit {
-            Task {
-                guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Increase failed-attempt lockout limit") else { return }
-                settings.failedAttemptLockoutLimit = count
-            }
-        } else {
-            settings.failedAttemptLockoutLimit = count
-        }
+        settings.failedAttemptLockoutLimit = count
     }
 
     private func updateRelockPolicy(_ next: AppLockRelockPolicy) {
-        let current = settings.appLockRelockPolicy
-        guard next != current else { return }
-        // Stricter (shorter idle time) applies immediately; relaxing requires Touch ID.
-        let order: [AppLockRelockPolicy] = [.immediately, .oneMinute, .fiveMinutes, .onQuitOnly]
-        let curRank = order.firstIndex(of: current) ?? 3
-        let nextRank = order.firstIndex(of: next) ?? 3
-        if nextRank > curRank {
-            Task {
-                guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Relax App Lock idle timeout") else { return }
-                settings.appLockRelockPolicy = next
-            }
-        } else {
-            settings.appLockRelockPolicy = next
-        }
+        guard next != settings.appLockRelockPolicy else { return }
+        settings.appLockRelockPolicy = next
     }
 
     // MARK: - Unknown faces (repeat-attempt record)

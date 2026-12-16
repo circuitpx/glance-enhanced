@@ -259,10 +259,51 @@ private final class EdgeGlowView: NSView {
         }
     }
 
-    /// Premultiplied RGBA floats in extended linear sRGB: colour channels reach `headroom` where the glow is solid.
+    /// Renders an 8-bit sRGB glow on SDR screens (4× less GPU bandwidth on MacBook Air panels) and premultiplied
+    /// 32-bit float `extendedLinearSRGB` on XDR displays (`headroom > 1`) where channels reach HDR headroom.
     private func makeImage(size: CGSize, headroom: CGFloat) -> CGImage? {
         let width = max(Int((size.width / pointsPerPixel).rounded(.up)), 2)
         let height = max(Int((size.height / pointsPerPixel).rounded(.up)), 2)
+        let fadeStart = bandWidth - falloff, fadeEnd = bandWidth + falloff
+
+        /// 1 at the edge, easing to 0 by `fadeEnd` points in.
+        func coverage(_ distance: CGFloat) -> Float {
+            let t = min(max((distance - fadeStart) / (fadeEnd - fadeStart), 0), 1)
+            return Float(1 - t * t * (3 - 2 * t))
+        }
+
+        if headroom <= 1 {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(
+                      data: nil, width: width, height: height,
+                      bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ),
+                  let data = context.data
+            else { return nil }
+
+            let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+            let rByte = Float(min(max(warmth.r, 0), 1)) * 255
+            let gByte = Float(min(max(warmth.g, 0), 1)) * 255
+            let bByte = Float(min(max(warmth.b, 0), 1)) * 255
+
+            for y in 0..<height {
+                let py = (CGFloat(y) + 0.5) * pointsPerPixel
+                let cy = coverage(min(py, size.height - py))
+                for x in 0..<width {
+                    let px = (CGFloat(x) + 0.5) * pointsPerPixel
+                    let cx = coverage(min(px, size.width - px))
+                    let alpha = 1 - (1 - cx) * (1 - cy)
+                    let i = (y * width + x) * 4
+                    pixels[i] = UInt8((rByte * alpha).rounded())
+                    pixels[i + 1] = UInt8((gByte * alpha).rounded())
+                    pixels[i + 2] = UInt8((bByte * alpha).rounded())
+                    pixels[i + 3] = UInt8((alpha * 255).rounded())
+                }
+            }
+            return context.makeImage()
+        }
+
         guard let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
               let context = CGContext(
                   data: nil, width: width, height: height,
@@ -276,13 +317,6 @@ private final class EdgeGlowView: NSView {
 
         let pixels = data.bindMemory(to: Float.self, capacity: width * height * 4)
         let gain = Float(headroom)
-        let fadeStart = bandWidth - falloff, fadeEnd = bandWidth + falloff
-
-        /// 1 at the edge, easing to 0 by `fadeEnd` points in.
-        func coverage(_ distance: CGFloat) -> Float {
-            let t = min(max((distance - fadeStart) / (fadeEnd - fadeStart), 0), 1)
-            return Float(1 - t * t * (3 - 2 * t))
-        }
 
         for y in 0..<height {
             let py = (CGFloat(y) + 0.5) * pointsPerPixel

@@ -36,6 +36,8 @@ struct OnboardingNotchView: View {
                 AnimationStyleStepView(controller: controller)
             case .triggers:
                 TriggersStepView(controller: controller)
+            case .uninstallProtection:
+                UninstallProtectionStepView(controller: controller)
             case .complete:
                 CompleteStepView()
             }

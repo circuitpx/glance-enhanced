@@ -160,10 +160,7 @@ struct PlacesSettingsPage: View {
                             if newValue {
                                 placesMonitor.turnOn()
                             } else {
-                                Task {
-                                    guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Disable Places restriction") else { return }
-                                    placesMonitor.turnOff()
-                                }
+                                placesMonitor.turnOff()
                             }
                         }
                     ))
@@ -283,11 +280,8 @@ struct PlacesSettingsPage: View {
                     title: "Add",
                     isEnabled: placesMonitor.canAddCurrentNetwork,
                     action: {
-                        Task {
-                            guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Trust current Wi-Fi network") else { return }
-                            withAnimation(SettingsMetrics.rowTransitionAnimation) {
-                                placesMonitor.addCurrentNetwork()
-                            }
+                        withAnimation(SettingsMetrics.rowTransitionAnimation) {
+                            placesMonitor.addCurrentNetwork()
                         }
                     }
                 )
@@ -310,11 +304,8 @@ struct PlacesSettingsPage: View {
             }
             SettingsRowContent(title: "Add current location") {
                 SettingsActionButton(title: "Add", isEnabled: placesMonitor.isAuthorized) {
-                    Task {
-                        guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Add trusted location") else { return }
-                        locationError = nil
-                        withAnimation(SettingsMetrics.popupAnimation) { isAddingLocation = true }
-                    }
+                    locationError = nil
+                    withAnimation(SettingsMetrics.popupAnimation) { isAddingLocation = true }
                 }
             }
         }

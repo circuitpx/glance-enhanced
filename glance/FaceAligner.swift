@@ -8,6 +8,7 @@
 
 import Vision
 import CoreGraphics
+import CoreVideo
 
 struct AlignedFace {
     let image: CGImage   // 112x112, canonically aligned
@@ -53,6 +54,69 @@ nonisolated enum FaceAligner {
         guard let cropped = FaceDetector.crop(face, from: image),
               let resized = resize(cropped, to: outputSize) else { return nil }
         return AlignedFace(image: resized, tier: .paddedCrop)
+    }
+
+    /// Single-pass hot unlock path: warps directly into a pooled 112×112 32BGRA `CVPixelBuffer`,
+    /// eliminating the intermediate `CGContext → CGImage → CGContext` allocation and second draw.
+    static func align(_ face: DetectedFace, from image: CGImage, into pixelBuffer: CVPixelBuffer) -> AlignmentTier? {
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width == outputSize, height == outputSize else { return nil }
+
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+
+        guard let base = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        memset(base, 0, bytesPerRow * height)
+
+        guard let context = CGContext(
+            data: base,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+
+        context.interpolationQuality = .medium
+        let imageSize = CGSize(width: image.width, height: image.height)
+
+        if let landmarks = face.landmarks,
+           let points = fivePoints(from: landmarks, imageSize: imageSize),
+           drawWarped(image, sourcePoints: points, destinationPoints: referencePoints, into: context) {
+            return .fivePoint
+        }
+
+        if let landmarks = face.landmarks,
+           let eyes = twoPoints(from: landmarks, imageSize: imageSize),
+           drawWarped(image, sourcePoints: eyes, destinationPoints: eyeReferencePoints, into: context) {
+            return .twoPoint
+        }
+
+        guard let cropped = FaceDetector.crop(face, from: image) else { return nil }
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: outputSize, height: outputSize))
+        return .paddedCrop
+    }
+
+    private static func drawWarped(
+        _ image: CGImage,
+        sourcePoints: [CGPoint],
+        destinationPoints: [CGPoint],
+        into context: CGContext
+    ) -> Bool {
+        let imageHeight = CGFloat(image.height)
+        let sourceFlipped = sourcePoints.map { CGPoint(x: $0.x, y: imageHeight - $0.y) }
+        let destinationFlipped = destinationPoints.map { CGPoint(x: $0.x, y: CGFloat(outputSize) - $0.y) }
+        guard let transform = LandmarkGeometry.solveSimilarityTransform(from: sourceFlipped, to: destinationFlipped) else {
+            return false
+        }
+        context.saveGState()
+        context.concatenate(transform)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.restoreGState()
+        return true
     }
 
     // MARK: - Landmark extraction

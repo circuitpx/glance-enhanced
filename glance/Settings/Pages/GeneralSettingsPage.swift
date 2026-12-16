@@ -109,23 +109,13 @@ struct GeneralSettingsPage: View {
                         get: { launchAtLoginEnabled },
                         set: { newValue in
                             guard newValue != launchAtLoginEnabled else { return }
-                            let apply = {
-                                launchAtLoginEnabled = newValue
-                                do {
-                                    try LaunchAtLogin.setEnabled(newValue)
-                                    launchAtLoginError = nil
-                                } catch {
-                                    launchAtLoginEnabled = !newValue
-                                    launchAtLoginError = error.localizedDescription
-                                }
-                            }
-                            if newValue {
-                                apply()
-                            } else {
-                                Task {
-                                    guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Disable Launch at login") else { return }
-                                    apply()
-                                }
+                            launchAtLoginEnabled = newValue
+                            do {
+                                try LaunchAtLogin.setEnabled(newValue)
+                                launchAtLoginError = nil
+                            } catch {
+                                launchAtLoginEnabled = !newValue
+                                launchAtLoginError = error.localizedDescription
                             }
                         }
                     ))
@@ -136,20 +126,7 @@ struct GeneralSettingsPage: View {
                 }
                 SettingsGroupDivider()
                 SettingsRowContent(title: "Enable Face Unlock") {
-                    GlanceToggle(isOn: Binding(
-                        get: { coordinator.isEnabled },
-                        set: { newValue in
-                            guard newValue != coordinator.isEnabled else { return }
-                            if newValue {
-                                coordinator.isEnabled = true
-                            } else {
-                                Task {
-                                    guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Disable Face Unlock") else { return }
-                                    coordinator.isEnabled = false
-                                }
-                            }
-                        }
-                    ))
+                    GlanceToggle(isOn: $coordinator.isEnabled)
                 }
                 SettingsGroupDivider()
                 UnlockTriggerPicker(selection: $settings.unlockTriggers, isEnabled: coordinator.isEnabled)

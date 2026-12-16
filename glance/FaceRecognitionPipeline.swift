@@ -18,6 +18,20 @@ nonisolated struct FaceRecognitionResult {
     let face: DetectedFace
 }
 
+/// Lightweight unlock-path result that avoids allocating an intermediate 112×112 `CGImage` on every frame.
+nonisolated struct UnlockRecognitionResult {
+    let embedding: [Float]
+    let alignmentTier: AlignmentTier
+    let face: DetectedFace
+}
+
+nonisolated enum UnlockFrameEvaluation {
+    /// Face detected, but failed cheap Vision open-eye or attention gate — skipped ArcFace, Anti-Spoof, and Glare.
+    case attentionBlocked(face: DetectedFace, livenessFrame: LivenessFrame)
+    /// Full recognition + liveness evaluation completed.
+    case evaluated(result: UnlockRecognitionResult, livenessFrame: LivenessFrame)
+}
+
 nonisolated enum FaceRecognitionPipelineError: LocalizedError {
     case noFaceDetected
     case alignmentFailed
@@ -73,12 +87,15 @@ final class FaceRecognitionPipeline {
     }
 
     /// High-throughput unlock path: batches face + device-bezel detection into a single `VNImageRequestHandler`,
-    /// skips capture quality & bystander landmarks, then runs ArcFace (ANE) in parallel with native glare crop (GPU+CPU).
+    /// short-circuits heavy Core ML / Glare work when open-eye or gaze gates fail, uses single-pass pooled CVPixelBuffer
+    /// alignment for ArcFace, and serializes ANE work on base M1 (keeping both anti-spoof models active).
     nonisolated func recognizeForUnlock(
         in frame: CameraFrame,
         preferNear previousBoundingBox: CGRect?,
-        includeLiveness: Bool
-    ) async -> (result: FaceRecognitionResult, livenessFrame: LivenessFrame)? {
+        includeLiveness: Bool,
+        shortCircuitEyesOpen: Bool = false,
+        shortCircuitAttention: Bool = false
+    ) async -> UnlockFrameEvaluation? {
         guard let detected = try? FaceDetector.detectDominantFaceForUnlock(
             in: frame.image,
             preferNear: previousBoundingBox,
@@ -88,39 +105,87 @@ final class FaceRecognitionPipeline {
         let face = detected.face
         let deviceOverlap = detected.deviceOverlapFraction
 
-        if includeLiveness {
-            async let recognitionTask: FaceRecognitionResult? = Task.detached(priority: .high) {
-                try? self.recognize(face, in: frame.image)
-            }.value
-            async let glareTask: GlareSample? = Task.detached(priority: .high) {
-                let faceCrop = CameraManager.renderCrop(from: frame, imageRect: face.boundingBox)
-                return LivenessFeatureExtractor.extractGlare(for: face, faceCrop: faceCrop)
-            }.value
-            async let antiSpoofTask: Float? = Task.detached(priority: .high) {
-                NeuralAntiSpoof.shared.spoofScore(in: frame, faceBoundingBox: face.boundingBox)
-            }.value
-
-            guard let result = await recognitionTask else { return nil }
-            let glare = await glareTask
-            let spoofScore = await antiSpoofTask
-            let livenessFrame = LivenessFeatureExtractor.makeUnlockFrame(
+        // Evaluate cheap Vision landmark gates before launching ArcFace / Anti-Spoof / Glare.
+        if shortCircuitEyesOpen || shortCircuitAttention {
+            let prelimLiveness = LivenessFeatureExtractor.makeUnlockFrame(
                 face: face,
-                alignmentTier: result.alignmentTier,
+                alignmentTier: .fivePoint,
                 deviceOverlap: deviceOverlap,
-                glare: glare,
-                neuralSpoofScore: spoofScore
+                glare: nil,
+                neuralSpoofScore: nil
             )
-            return (result, livenessFrame)
+            let eyesBlocked = shortCircuitEyesOpen && !LivenessScoring.areEyesOpen(prelimLiveness)
+            let attentionBlocked = shortCircuitAttention && !LivenessScoring.isLookingAtScreen(prelimLiveness)
+            if eyesBlocked || attentionBlocked {
+                return .attentionBlocked(face: face, livenessFrame: prelimLiveness)
+            }
+        }
+
+        if includeLiveness {
+            let glareMaxEdge = AppleSiliconProfile.current.glareMaxEdge
+            if AppleSiliconProfile.current.serializeANEOnScan {
+                // Base M1 (11 TOPS ANE): run Glare on CPU concurrently while serializing ArcFace -> Dual Anti-Spoof on ANE
+                // so both MiniFASNet models stay active without thrashing the M1 ANE queue.
+                async let glareTask: GlareSample? = Task.detached(priority: .high) {
+                    let faceCrop = CameraManager.renderCrop(from: frame, imageRect: face.boundingBox, maxEdge: glareMaxEdge)
+                    return LivenessFeatureExtractor.extractGlare(for: face, faceCrop: faceCrop)
+                }.value
+
+                guard let result = try? recognizeFast(face, in: frame.image) else { return nil }
+                let spoofScore = NeuralAntiSpoof.shared.spoofScore(in: frame, faceBoundingBox: face.boundingBox)
+                let glare = await glareTask
+                let livenessFrame = LivenessFeatureExtractor.makeUnlockFrame(
+                    face: face,
+                    alignmentTier: result.alignmentTier,
+                    deviceOverlap: deviceOverlap,
+                    glare: glare,
+                    neuralSpoofScore: spoofScore
+                )
+                return .evaluated(result: result, livenessFrame: livenessFrame)
+            } else {
+                async let recognitionTask: UnlockRecognitionResult? = Task.detached(priority: .high) {
+                    try? self.recognizeFast(face, in: frame.image)
+                }.value
+                async let glareTask: GlareSample? = Task.detached(priority: .high) {
+                    let faceCrop = CameraManager.renderCrop(from: frame, imageRect: face.boundingBox, maxEdge: glareMaxEdge)
+                    return LivenessFeatureExtractor.extractGlare(for: face, faceCrop: faceCrop)
+                }.value
+                async let antiSpoofTask: Float? = Task.detached(priority: .high) {
+                    NeuralAntiSpoof.shared.spoofScore(in: frame, faceBoundingBox: face.boundingBox)
+                }.value
+
+                guard let result = await recognitionTask else { return nil }
+                let glare = await glareTask
+                let spoofScore = await antiSpoofTask
+                let livenessFrame = LivenessFeatureExtractor.makeUnlockFrame(
+                    face: face,
+                    alignmentTier: result.alignmentTier,
+                    deviceOverlap: deviceOverlap,
+                    glare: glare,
+                    neuralSpoofScore: spoofScore
+                )
+                return .evaluated(result: result, livenessFrame: livenessFrame)
+            }
         } else {
-            guard let result = try? recognize(face, in: frame.image) else { return nil }
+            guard let result = try? recognizeFast(face, in: frame.image) else { return nil }
             let livenessFrame = LivenessFeatureExtractor.makeUnlockFrame(
                 face: face,
                 alignmentTier: result.alignmentTier,
                 deviceOverlap: nil,
                 glare: nil
             )
-            return (result, livenessFrame)
+            return .evaluated(result: result, livenessFrame: livenessFrame)
         }
+    }
+
+    /// Single-pass hot unlock embedding (warps directly into ArcFace's pooled CVPixelBuffer with zero intermediate CGImage).
+    private nonisolated func recognizeFast(_ face: DetectedFace, in frame: CGImage) throws -> UnlockRecognitionResult {
+        if let arcFace = embedder as? ArcFaceEmbedder {
+            let (embedding, tier) = try arcFace.embedding(for: face, in: frame)
+            return UnlockRecognitionResult(embedding: embedding, alignmentTier: tier, face: face)
+        }
+        let fallback = try recognize(face, in: frame)
+        return UnlockRecognitionResult(embedding: fallback.embedding, alignmentTier: fallback.alignmentTier, face: fallback.face)
     }
 
     /// Aligns and embeds an already-chosen face; enrollment uses this to bypass the prominence filter so a too-small face reads as "move closer" rather than "nobody there".

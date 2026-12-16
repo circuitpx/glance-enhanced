@@ -157,14 +157,7 @@ struct RecognitionSettingsPage: View {
             set: { newIndex in
                 let newThreshold = MatchConfidenceLevel.from(sliderIndex: newIndex).threshold
                 guard newThreshold != coordinator.matchThreshold else { return }
-                if newThreshold < coordinator.matchThreshold {
-                    Task {
-                        guard await SettingsAuthLock.shared.authorizeSensitiveAction(reason: "Lower face match confidence") else { return }
-                        coordinator.matchThreshold = newThreshold
-                    }
-                } else {
-                    coordinator.matchThreshold = newThreshold
-                }
+                coordinator.matchThreshold = newThreshold
             }
         )
     }

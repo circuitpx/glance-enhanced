@@ -201,6 +201,11 @@ final class ScanAnimationHostView: NSView {
         // sub-pixel rounding step. So the blur ramps to zero at `scanDepthBlurCutoff` —
         // while the video is still visibly swinging, where that step can't be seen — rather
         // than at the very end, when the video has settled and the hop is obvious.
+        // Skip offscreen `CIGaussianBlur` pass on base M1's 7-core GPU during lock-screen notch animations.
+        if AppleSiliconProfile.current.disableScanBlurFilter {
+            contentLayer.filters = nil
+            return
+        }
         let cutoff = NotchGeometry.scanDepthBlurCutoff
         let blurAmount = cutoff < 1 ? max(0, (progress - cutoff) / (1 - cutoff)) : 0
         let blurRadius = NotchGeometry.scanDepthMaxBlur * blurAmount

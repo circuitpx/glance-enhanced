@@ -140,7 +140,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             if GlanceSettings.shared.hasAcknowledgedSecurityNotice {
                 startUpdaterIfNeeded()
                 promptToUnlockSessionAtLaunch()
-                UninstallProtectionManager.shared.promptEnableByDefaultIfNeeded()
             } else {
                 // Upgraded from a version before the notice existed — show it once, standalone.
                 presentPostUpdateSecurityNotice()
@@ -395,7 +394,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
                 KeepAliveWatchdog.syncWithSetting()
                 self?.revealSettingsWindow()
                 self?.startUpdaterIfNeeded()
-                UninstallProtectionManager.shared.promptEnableByDefaultIfNeeded()
             }
         )
     }

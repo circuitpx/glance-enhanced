@@ -195,9 +195,12 @@ final class WalkAwayMonitor {
                 continue
             }
 
+            camera.beginScanFrameProcessing()
+            defer { camera.endScanFrameProcessing() }
+
             let pipeline = self.pipeline
             let previousBox = lastFaceBoundingBox
-            let outcome = await Task.detached(priority: .utility) { () -> (FaceRecognitionResult, LivenessFrame)? in
+            let evaluation = await Task.detached(priority: .utility) { () -> UnlockFrameEvaluation? in
                 await pipeline.recognizeForUnlock(
                     in: frame,
                     preferNear: previousBox,
@@ -205,7 +208,7 @@ final class WalkAwayMonitor {
                 )
             }.value
 
-            guard let (result, _) = outcome else {
+            guard case .evaluated(let result, _) = evaluation else {
                 lastFaceBoundingBox = nil
                 unauthorizedStartedAt = nil
                 continue

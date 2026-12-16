@@ -515,6 +515,8 @@ final class FaceUnlockCoordinator {
                 continue
             }
             lastProcessedFrameID = frame.id
+            camera.beginScanFrameProcessing()
+            defer { camera.endScanFrameProcessing() }
 
             let inExposureWarmup = ContinuousClock.now - scanStartedAt < exposureWarmupWindow
             let wantsEdgeLightSample = GlanceSettings.shared.edgeLightEnabled && edgeLight.wantsSample
@@ -539,20 +541,49 @@ final class FaceUnlockCoordinator {
             let pipeline = self.pipeline
             let previousBoundingBox = lastFaceBoundingBox
             let runLivenessOnFrame = livenessEnabled && !isDarkWarmupFrame
-            let outcome = await Task.detached(priority: .high) { () -> (FaceRecognitionResult, LivenessFrame)? in
+            let gateEyes = requireOpenEyes && !isDarkWarmupFrame
+            let gateAttention = requireAttention && !isDarkWarmupFrame
+            let evaluation = await Task.detached(priority: .high) { () -> UnlockFrameEvaluation? in
                 await pipeline.recognizeForUnlock(
                     in: frame,
                     preferNear: previousBoundingBox,
-                    includeLiveness: runLivenessOnFrame
+                    includeLiveness: runLivenessOnFrame,
+                    shortCircuitEyesOpen: gateEyes,
+                    shortCircuitAttention: gateAttention
                 )
             }.value
 
-            guard let (result, livenessFrame) = outcome else {
+            guard let evaluation else {
                 wrongFaceStartedAt = nil
                 lastFaceBoundingBox = nil
                 consecutiveOpenEyeFrames = 0
                 consecutiveAttentionFrames = 0
                 continue
+            }
+
+            let result: UnlockRecognitionResult
+            let livenessFrame: LivenessFrame
+            switch evaluation {
+            case .attentionBlocked(let face, let prelimLiveness):
+                lastFaceBoundingBox = face.normalizedBoundingBox
+                if requireOpenEyes {
+                    if !isDarkWarmupFrame && LivenessScoring.areEyesOpen(prelimLiveness) {
+                        consecutiveOpenEyeFrames += 1
+                    } else {
+                        consecutiveOpenEyeFrames = 0
+                    }
+                }
+                if requireAttention {
+                    if !isDarkWarmupFrame && LivenessScoring.isLookingAtScreen(prelimLiveness) {
+                        consecutiveAttentionFrames += 1
+                    } else {
+                        consecutiveAttentionFrames = 0
+                    }
+                }
+                continue
+            case .evaluated(let evaluatedResult, let evaluatedLiveness):
+                result = evaluatedResult
+                livenessFrame = evaluatedLiveness
             }
             lastFaceBoundingBox = result.face.normalizedBoundingBox
 

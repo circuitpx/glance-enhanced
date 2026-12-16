@@ -29,6 +29,7 @@ enum OnboardingStep: String, CaseIterable {
     case liveness
     case animationStyle
     case triggers
+    case uninstallProtection
     case complete
 
     var previous: OnboardingStep? {
@@ -42,7 +43,7 @@ enum OnboardingStep: String, CaseIterable {
     var showsBackButton: Bool {
         switch self {
         case .securityNotice, .permissions, .preSetup, .selectCamera, .name, .password, .liveness,
-             .animationStyle, .triggers:
+             .animationStyle, .triggers, .uninstallProtection:
             return true
         case .intro, .enroll, .complete: return false
         }
@@ -57,7 +58,7 @@ enum OnboardingStep: String, CaseIterable {
         switch self {
         case .enroll, .name, .password: return .preSetup
         case .intro, .securityNotice, .permissions, .preSetup, .selectCamera, .liveness, .animationStyle,
-             .triggers, .complete:
+             .triggers, .uninstallProtection, .complete:
             return self
         }
     }
@@ -659,7 +660,12 @@ final class OnboardingController {
                 case .password: break // handled by finish(password:)
                 case .liveness: step = .animationStyle
                 case .animationStyle: step = .triggers
-                case .triggers: step = .complete
+                case .triggers:
+                    let shouldOfferUninstallLock = isFirstRunFlow
+                        && UninstallProtectionManager.shared.isInApplicationsFolder
+                        && !UninstallProtectionManager.shared.isProtected
+                    step = shouldOfferUninstallLock ? .uninstallProtection : .complete
+                case .uninstallProtection: step = .complete
                 case .complete: break
                 }
             }
@@ -674,7 +680,7 @@ final class OnboardingController {
         case .complete where isPostUpdateNotice:
             GlanceSettings.shared.hasAcknowledgedSecurityNotice = true
             scheduleCompletionDismiss()
-        case .complete where leavingStep == .triggers:
+        case .complete where leavingStep == .triggers || leavingStep == .uninstallProtection:
             scheduleCompletionDismiss()
         default: break
         }

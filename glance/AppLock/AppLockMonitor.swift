@@ -506,10 +506,16 @@ final class AppLockMonitor {
             return
         }
 
-        // Immediately suppress the app's windows (even before first paint on fresh launch!)
+        // Immediately suppress the app's windows (even before first paint on fresh launch!),
+        // prewarm the built-in camera early so sensor wake-up overlaps Dynamic Island expansion,
         // and present Glance's Dynamic Island unlock pill at the top of the screen.
         postCancelSweepTasks.removeValue(forKey: bundleID)?.cancel()
         AppLockShieldController.forceHide(app)
+        if entry.authMethod == .faceOrTouchID,
+           !SecurityStateController.shared.isFaceUnlockLockedOut,
+           !FaceEnrollmentStore.shared.activeIdentities.isEmpty {
+            camera.prewarm()
+        }
         let isFresh = isWillLaunch || freshLaunchBundleIDs.contains(bundleID)
         presentLockChallenge(for: app, entry: entry, isFreshLaunch: isFresh)
     }
@@ -798,6 +804,8 @@ final class AppLockMonitor {
                   frame.id != lastProcessedFrameID
             else { continue }
             lastProcessedFrameID = frame.id
+            camera.beginScanFrameProcessing()
+            defer { camera.endScanFrameProcessing() }
 
             let inWarmup = ContinuousClock.now - scanStartedAt < exposureWarmupWindow
             let wantsEdgeLightSample = rimLightEnabled && edgeLight.wantsSample
@@ -824,23 +832,59 @@ final class AppLockMonitor {
             let pipeline = self.pipeline
             let previousBox = lastFaceBoundingBox
             let runLiveness = livenessEnabled && !isDarkWarmupFrame
+            let gateEyes = requireOpenEyes && !isDarkWarmupFrame
+            let gateAttention = requireAttention && !isDarkWarmupFrame
 
-            let outcome = await Task.detached(priority: .high) { () -> (FaceRecognitionResult, LivenessFrame)? in
+            let evaluation = await Task.detached(priority: .high) { () -> UnlockFrameEvaluation? in
                 await pipeline.recognizeForUnlock(
                     in: frame,
                     preferNear: previousBox,
-                    includeLiveness: runLiveness
+                    includeLiveness: runLiveness,
+                    shortCircuitEyesOpen: gateEyes,
+                    shortCircuitAttention: gateAttention
                 )
             }.value
 
             guard !Task.isCancelled, activeChallengeBundleID == bundleID else { return }
 
-            guard let (result, livenessFrame) = outcome else {
+            guard let evaluation else {
                 lastFaceBoundingBox = nil
                 wrongFaceStartedAt = nil
                 consecutiveOpenEyeFrames = 0
                 consecutiveAttentionFrames = 0
                 continue
+            }
+
+            let result: UnlockRecognitionResult
+            let livenessFrame: LivenessFrame
+            switch evaluation {
+            case .attentionBlocked(let face, let prelimLiveness):
+                lastFaceBoundingBox = face.normalizedBoundingBox
+                if requireOpenEyes {
+                    if !isDarkWarmupFrame && LivenessScoring.areEyesOpen(prelimLiveness) {
+                        consecutiveOpenEyeFrames += 1
+                    } else {
+                        consecutiveOpenEyeFrames = 0
+                    }
+                }
+                if requireAttention {
+                    if !isDarkWarmupFrame && LivenessScoring.isLookingAtScreen(prelimLiveness) {
+                        consecutiveAttentionFrames += 1
+                    } else {
+                        consecutiveAttentionFrames = 0
+                    }
+                }
+                if readyMatch != nil {
+                    if requireOpenEyes && consecutiveOpenEyeFrames < 2 {
+                        island.state.statusText = "Open your eyes…"
+                    } else if requireAttention && consecutiveAttentionFrames < 2 {
+                        island.state.statusText = "Look at the screen…"
+                    }
+                }
+                continue
+            case .evaluated(let evaluatedResult, let evaluatedLiveness):
+                result = evaluatedResult
+                livenessFrame = evaluatedLiveness
             }
             lastFaceBoundingBox = result.face.normalizedBoundingBox
 

@@ -794,7 +794,92 @@ extension View {
     }
 }
 
-// MARK: - 14. Complete
+// MARK: - 14. Uninstall Protection (Optional, New Installs Only)
+
+struct UninstallProtectionStepView: View {
+    let controller: OnboardingController
+    private let protection = UninstallProtectionManager.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(GlanceTheme.accent)
+                Text("Uninstall Protection")
+                    .font(GlanceTheme.Font.title)
+                    .foregroundStyle(GlanceTheme.textPrimary)
+            }
+            .padding(.leading, 4)
+
+            Text("Optional: lock Glance Enhanced in /Applications so nobody can drag it to Trash without your Mac admin password.")
+                .font(GlanceTheme.Font.passwordCaption)
+                .foregroundStyle(GlanceTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 4)
+
+            Spacer(minLength: 2)
+
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.shield")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(GlanceTheme.textSecondary)
+                Text("You can turn this on or off anytime later in Security settings.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(GlanceTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.white.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            )
+
+            if let error = protection.lastError, !error.isEmpty {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(GlanceTheme.statusDenied)
+                    .lineLimit(2)
+                    .padding(.leading, 4)
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 10) {
+                PillButton(title: "Skip", style: .secondary) {
+                    guard !protection.isBusy else { return }
+                    controller.advance()
+                }
+                .disabled(protection.isBusy)
+
+                PillButton(title: protection.isBusy ? "Locking…" : "Enable", isDefault: true) {
+                    guard !protection.isBusy else { return }
+                    Task {
+                        let enabled = await protection.setProtected(true)
+                        if enabled {
+                            controller.advance()
+                        }
+                    }
+                }
+                .disabled(protection.isBusy)
+            }
+        }
+        .onboardingContentPadding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(GlanceTheme.panel)
+        .onAppear {
+            protection.refreshStatus()
+        }
+    }
+}
+
+// MARK: - 15. Complete
 
 struct CompleteStepView: View {
     var body: some View {

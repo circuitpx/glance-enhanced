@@ -88,8 +88,35 @@ final class CameraManager: NSObject {
     @ObservationIgnored private var watchdogTask: Task<Void, Never>?
     @ObservationIgnored private var observerTokens: [(NotificationCenter, NSObjectProtocol)] = []
 
-    /// Covers the first frame, which takes ~1 s on Intel FaceTime cameras, and any later stall.
-    private let frameTimeout: Duration = .seconds(3)
+    /// Covers the first frame and any later stall: tighter 1.2s on Apple Silicon built-in cameras for fast deep-sleep
+    /// self-recovery, keeping 3.0s on Intel/external USB webcams whose sensors warm up more slowly.
+    private var activeFrameTimeout: Duration {
+        #if arch(arm64)
+        if currentInput?.device.deviceType == .builtInWideAngleCamera {
+            return .milliseconds(1200)
+        }
+        #endif
+        return .seconds(3)
+    }
+
+    private var isUsingAppleSiliconBuiltInCamera: Bool {
+        #if arch(arm64)
+        return currentInput?.device.deviceType == .builtInWideAngleCamera
+        #else
+        return false
+        #endif
+    }
+
+    /// Signals `FramePublisher` that an active scan loop is busy processing the current frame so incoming 30fps
+    /// `captureOutput` callbacks skip wasted `CIContext.createCGImage` readbacks until the scan finishes.
+    /// Always pair with `endScanFrameProcessing()` inside a `defer` block.
+    func beginScanFrameProcessing() {
+        framePublisher.beginScanBusy()
+    }
+
+    func endScanFrameProcessing() {
+        framePublisher.endScanBusy()
+    }
     private let maxRecoveryAttempts = 3
     /// Right after a deep-sleep wake the camera can still be re-enumerating, so "no device" is often only briefly true.
     private let deviceWaitAttempts = 4
@@ -493,7 +520,7 @@ final class CameraManager: NSObject {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self, !Task.isCancelled, self.wantsRunning, generation == self.runGeneration else { return }
                 guard !self.isRecovering, let reference = self.lastFrameAt ?? self.sessionStartedAt else { continue }
-                if ContinuousClock.now - reference >= self.frameTimeout {
+                if ContinuousClock.now - reference >= self.activeFrameTimeout {
                     let neverDelivered = self.lastFrameAt == nil
                     if neverDelivered { self.distrustCustomFormatIfExternal() }
                     self.recover(reason: neverDelivered ? "no frames since start" : "frames stopped arriving")
@@ -581,8 +608,12 @@ final class CameraManager: NSObject {
         let workspace = NSWorkspace.shared.notificationCenter
         observe(workspace, NSWorkspace.willSleepNotification, object: nil) { manager, _ in
             // Stop the hardware now so nothing comes back from sleep claiming to be running, and drop the last frame so
-            // a pre-sleep image can't be scanned after wake.
-            manager.inputIsStale = true
+            // a pre-sleep image can't be scanned after wake. On Apple Silicon built-in cameras we keep the AVCaptureDeviceInput
+            // attached instead of tearing it down/rebuilding on every wake (saves 150-400 ms); the 1.2s frame watchdog
+            // still rebuilds automatically if macOS deep sleep ever stalls the ISP.
+            if !manager.isUsingAppleSiliconBuiltInCamera {
+                manager.inputIsStale = true
+            }
             manager.currentFrame = nil
             manager.lastFrameAt = nil
             manager.sessionQueue.async { [session = manager.session] in
@@ -592,10 +623,16 @@ final class CameraManager: NSObject {
             }
         }
         observe(workspace, NSWorkspace.didWakeNotification, object: nil) { manager, _ in
-            manager.inputIsStale = true
+            if !manager.isUsingAppleSiliconBuiltInCamera {
+                manager.inputIsStale = true
+            }
             guard manager.wantsRunning else { return }
             manager.recoveryAttempts = 0
-            manager.recover(reason: "system wake")
+            if manager.isUsingAppleSiliconBuiltInCamera {
+                manager.startSessionOnQueue()
+            } else {
+                manager.recover(reason: "system wake")
+            }
         }
     }
 
@@ -693,12 +730,26 @@ final class CameraManager: NSObject {
         /// is unaffected. The undownscaled `source` is kept alongside for callers needing native pixels (`renderCrop`).
         private let maxLongEdge: CGFloat = 640
         private var nextFrameID: UInt64 = 0
+        /// Lock-protected depth counter so `captureOutput` skips `CIContext.createCGImage` while a scan loop is actively
+        /// running Vision/Core ML on the previous frame (prevents wasted 30fps GPU->CPU readbacks on M1 Air).
+        private let busyLock = OSAllocatedUnfairLock(initialState: 0)
+
+        func beginScanBusy() {
+            busyLock.withLock { $0 += 1 }
+        }
+
+        func endScanBusy() {
+            busyLock.withLock { $0 = max(0, $0 - 1) }
+        }
 
         func captureOutput(
             _ output: AVCaptureOutput,
             didOutput sampleBuffer: CMSampleBuffer,
             from connection: AVCaptureConnection
         ) {
+            if busyLock.withLock({ $0 > 0 }) {
+                return
+            }
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             let sourceImage = CIImage(cvPixelBuffer: pixelBuffer)
             let sourceExtent = sourceImage.extent

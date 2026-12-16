@@ -127,7 +127,25 @@ nonisolated final class ArcFaceEmbedder: FaceEmbedder, @unchecked Sendable {
             throw ArcFaceEmbedderError.pixelBufferCreationFailed
         }
         try Self.render(face, into: pixelBuffer)
+        return try predictEmbedding(from: pixelBuffer)
+    }
 
+    /// Single-pass unlock path: warps `face` from `frame` directly into a pooled `CVPixelBuffer` and runs Core ML,
+    /// skipping the intermediate `CGImage` allocation and double `CGContext.draw`.
+    nonisolated func embedding(for face: DetectedFace, in frame: CGImage) throws -> (embedding: [Float], tier: AlignmentTier) {
+        var pixelBufferOut: CVPixelBuffer?
+        let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pixelBufferPool, &pixelBufferOut)
+        guard status == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
+            throw ArcFaceEmbedderError.pixelBufferCreationFailed
+        }
+        guard let tier = FaceAligner.align(face, from: frame, into: pixelBuffer) else {
+            throw FaceRecognitionPipelineError.alignmentFailed
+        }
+        let embedding = try predictEmbedding(from: pixelBuffer)
+        return (embedding, tier)
+    }
+
+    private nonisolated func predictEmbedding(from pixelBuffer: CVPixelBuffer) throws -> [Float] {
         let input = try MLDictionaryFeatureProvider(dictionary: [Self.inputName: MLFeatureValue(pixelBuffer: pixelBuffer)])
         let output = try model.prediction(from: input)
 
